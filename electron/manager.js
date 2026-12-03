@@ -57,6 +57,7 @@ const ENV_COLORS = [
 
 let state = null;
 let updateState = null;
+let lastUpdateModalStatus = null;
 let drawerOpen = false;
 let palette = { open: false, index: 0, query: "", commands: [] };
 let modalToken = 0;
@@ -1758,7 +1759,8 @@ async function checkUpdates() {
     updateState = next;
     if (state) state.updates = next;
     renderUpdate();
-    if (els.modalBody.querySelector("[data-update-card]")) openSettings();
+    if (els.modalBody.querySelector("[data-update-card]"))
+      refreshUpdateModal();
     toast(
       next.status === "update"
         ? `Disponibile la versione ${next.latestVersion}.`
@@ -2131,9 +2133,43 @@ function updateProgressBlock(current) {
   return wrap;
 }
 
+function syncUpdateCard(current) {
+  const card = els.modalBody.querySelector("[data-update-card]");
+  if (!card) return false;
+  const status = card.querySelector(".update-status");
+  if (status) {
+    status.textContent = current.message || "Nessun controllo eseguito.";
+    status.className = `update-status ${current.status || "idle"}`;
+  }
+  const existing = card.querySelector(".update-progress");
+  const next = updateProgressBlock(current);
+  if (existing && next) existing.replaceWith(next);
+  else if (existing) existing.remove();
+  else if (next && status) status.after(next);
+  return true;
+}
+
+function refreshUpdateModal({ revealProgress = false } = {}) {
+  const scroll = els.modalBody.scrollTop;
+  openSettings();
+  if (revealProgress) {
+    const progress = els.modalBody.querySelector(".update-progress");
+    if (progress) {
+      requestAnimationFrame(() =>
+        progress.scrollIntoView({ block: "nearest" }),
+      );
+    } else {
+      els.modalBody.scrollTop = 0;
+    }
+  } else {
+    els.modalBody.scrollTop = scroll;
+  }
+}
+
 function openSettings() {
   setDrawer(false);
   const current = state?.updates || updateState || { status: "idle" };
+  lastUpdateModalStatus = current.status || "idle";
   const body = el("div", "update-card");
   body.dataset.updateCard = "true";
   const meta = el("div", "update-meta");
@@ -2453,7 +2489,12 @@ api.onUpdate?.((next) => {
   updateState = next;
   if (state) state.updates = next;
   renderUpdate();
-  if (els.modalBody.querySelector("[data-update-card]")) openSettings();
+  if (!els.modalBody.querySelector("[data-update-card]")) return;
+  if (lastUpdateModalStatus !== (next.status || "idle")) {
+    refreshUpdateModal({ revealProgress: true });
+    return;
+  }
+  syncUpdateCard(next);
 });
 
 window.addEventListener("resize", () => {
