@@ -1538,6 +1538,7 @@ body[data-drawer="open"] .drawer {
 /* modal ------------------------------------------------------------------- */
 
 .modal-backdrop {
+  position: fixed;
   display: grid;
   place-items: center;
   padding: 30px;
