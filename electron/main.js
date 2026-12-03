@@ -472,7 +472,8 @@ async function installUpdateNow() {
   const signaturePath = path.join(dir, updateState.signature.name);
   updateState = {
     ...updateState,
-    status: "installing",
+    status: "downloading",
+    progress: { received: 0, total: updateState.archive.size, percent: 0 },
     message: "Download del pacchetto…",
   };
   broadcastUpdate();
@@ -492,7 +493,30 @@ async function installUpdateNow() {
       throw new Error(
         `Il manifest firmato non contiene ${updateState.archive.name}.`,
       );
-    await updates.downloadFile(updateState.archive.url, archivePath);
+    await updates.downloadFile(updateState.archive.url, archivePath, {
+      totalBytes: updateState.archive.size,
+      onProgress: ({ received, total, percent }) => {
+        updateState = {
+          ...updateState,
+          status: "downloading",
+          progress: { received, total, percent },
+          message:
+            percent === null
+              ? "Download del pacchetto…"
+              : `Download del pacchetto… ${percent}%`,
+        };
+        broadcastUpdate();
+        sendState();
+      },
+    });
+    updateState = {
+      ...updateState,
+      status: "verifying",
+      progress: null,
+      message: "Verifica del pacchetto…",
+    };
+    broadcastUpdate();
+    sendState();
     await updates.verifyChecksum(archivePath, expected);
     const appRoot = updates.appRootFor(process.platform, app.getPath("exe"));
     if (!appRoot) throw new Error("Percorso dell'app non riconosciuto.");
@@ -505,6 +529,7 @@ async function installUpdateNow() {
     updateState = {
       ...updateState,
       status: "installing",
+      progress: { percent: 100 },
       message: "Installazione e riavvio…",
     };
     broadcastUpdate();
@@ -526,6 +551,7 @@ async function installUpdateNow() {
     updateState = {
       ...updateState,
       status: "error",
+      progress: null,
       message: error?.message || "Installazione non riuscita.",
     };
     broadcastUpdate();
