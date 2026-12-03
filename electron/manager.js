@@ -242,21 +242,31 @@ function renderChrome() {
   els.home.classList.toggle("active", !state.activeUrl);
 }
 
+const UPDATE_PROGRESS_STATUSES = ["downloading", "verifying", "installing"];
+
 function renderUpdate() {
   const next = state?.updates || updateState;
   updateState = next;
-  if (!next || !["update", "installing"].includes(next.status)) {
+  const progressing = UPDATE_PROGRESS_STATUSES.includes(next?.status);
+  if (!next || (next.status !== "update" && !progressing)) {
     els.updateButton.hidden = true;
     return;
   }
   els.updateButton.hidden = false;
-  els.updateButton.disabled = next.status === "installing";
-  els.updateLabel.textContent =
-    next.status === "installing"
-      ? "Aggiornamento…"
-      : next.latestVersion
-        ? `Aggiorna ${next.latestVersion}`
-        : "Aggiorna";
+  els.updateButton.disabled = progressing;
+  if (next.status === "downloading") {
+    const percent = next.progress?.percent;
+    els.updateLabel.textContent =
+      typeof percent === "number" ? `Download ${percent}%` : "Download…";
+  } else if (next.status === "verifying") {
+    els.updateLabel.textContent = "Verifica…";
+  } else if (next.status === "installing") {
+    els.updateLabel.textContent = "Installazione…";
+  } else {
+    els.updateLabel.textContent = next.latestVersion
+      ? `Aggiorna ${next.latestVersion}`
+      : "Aggiorna";
+  }
   els.updateButton.title = next.message || "";
 }
 
@@ -2089,6 +2099,38 @@ function openLocalCheck(instance) {
   });
 }
 
+function updateProgressBlock(current) {
+  if (!UPDATE_PROGRESS_STATUSES.includes(current.status)) return null;
+  const percent =
+    typeof current.progress?.percent === "number"
+      ? current.progress.percent
+      : null;
+  const wrap = el("div", "update-progress");
+  const track = el("div", "update-progress-track");
+  track.setAttribute("role", "progressbar");
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  const bar = el("div", "update-progress-bar");
+  if (percent === null) {
+    track.classList.add("indeterminate");
+    track.setAttribute("aria-valuetext", "In corso");
+  } else {
+    track.setAttribute("aria-valuenow", String(percent));
+    bar.style.width = `${percent}%`;
+  }
+  track.append(bar);
+  const label =
+    current.status === "downloading"
+      ? percent === null
+        ? "Download…"
+        : `Download ${percent}%`
+      : current.status === "verifying"
+        ? "Verifica…"
+        : "Installazione…";
+  wrap.append(track, el("span", "update-progress-label", label));
+  return wrap;
+}
+
 function openSettings() {
   setDrawer(false);
   const current = state?.updates || updateState || { status: "idle" };
@@ -2118,6 +2160,8 @@ function openSettings() {
       current.message || "Nessun controllo eseguito.",
     ),
   );
+  const progressBlock = updateProgressBlock(current);
+  if (progressBlock) body.append(progressBlock);
   if (current.notes) body.append(el("pre", "update-notes", current.notes));
   const actions = el("div", "update-actions");
   actions.append(
