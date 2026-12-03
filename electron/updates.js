@@ -3,10 +3,13 @@ const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
 const crypto = require("node:crypto");
+const { once } = require("node:events");
+const { finished } = require("node:stream/promises");
 
 const REPOSITORY = "SenseiKiritof/InfraOrgITDesktop";
 const USER_AGENT = "InfraOrgIT-Desktop";
 const MAX_DOWNLOAD_BYTES = 300 * 1024 * 1024;
+const PROGRESS_INTERVAL_MS = 100;
 const MANIFEST_NAME = "checksums.txt";
 const SIGNATURE_NAME = "checksums.txt.sig";
 const PUBLIC_KEY_PATH = path.join(__dirname, "update-public.pem");
@@ -185,10 +188,18 @@ async function checkForUpdates({
   };
 }
 
+function progressPayload(received, total) {
+  const percent =
+    total > 0
+      ? Math.max(0, Math.min(100, Math.round((received / total) * 100)))
+      : null;
+  return { received, total: total > 0 ? total : null, percent };
+}
+
 async function downloadFile(
   url,
   destination,
-  { fetchImpl = fetch, timeoutMs = 180000 } = {},
+  { fetchImpl = fetch, timeoutMs = 180000, totalBytes, onProgress } = {},
 ) {
   const response = await fetchWithTimeout(
     fetchImpl,
@@ -197,10 +208,59 @@ async function downloadFile(
     timeoutMs,
   );
   if (!response.ok) throw new Error(describeHttpFailure(response));
-  const buffer = Buffer.from(await response.arrayBuffer());
-  if (buffer.length > MAX_DOWNLOAD_BYTES)
-    throw new Error("Il pacchetto supera il limite di 300 MB.");
-  await fsp.writeFile(destination, buffer);
+  const total =
+    Number.isFinite(totalBytes) && totalBytes > 0
+      ? totalBytes
+      : Number(response.headers?.get?.("content-length")) || 0;
+  if (!response.body || typeof response.body.getReader !== "function") {
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > MAX_DOWNLOAD_BYTES)
+      throw new Error("Il pacchetto supera il limite di 300 MB.");
+    await fsp.writeFile(destination, buffer);
+    onProgress?.(progressPayload(buffer.length, total));
+    return destination;
+  }
+
+  const reader = response.body.getReader();
+  const output = fs.createWriteStream(destination);
+  let received = 0;
+  let lastEmitAt = 0;
+  let lastPercent = null;
+  const emit = (force = false) => {
+    if (!onProgress) return;
+    const payload = progressPayload(received, total);
+    const now = Date.now();
+    if (
+      !force &&
+      now - lastEmitAt < PROGRESS_INTERVAL_MS &&
+      payload.percent === lastPercent
+    )
+      return;
+    lastEmitAt = now;
+    lastPercent = payload.percent;
+    onProgress(payload);
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value?.length) continue;
+      received += value.length;
+      if (received > MAX_DOWNLOAD_BYTES)
+        throw new Error("Il pacchetto supera il limite di 300 MB.");
+      if (!output.write(value)) await once(output, "drain");
+      emit();
+    }
+    output.end();
+    await finished(output);
+    emit(true);
+  } catch (error) {
+    output.destroy();
+    await reader.cancel().catch(() => {});
+    await fsp.rm(destination, { force: true }).catch(() => {});
+    throw error;
+  }
   return destination;
 }
 

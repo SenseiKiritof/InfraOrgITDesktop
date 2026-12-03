@@ -10,6 +10,7 @@ const {
   assetTarget,
   checkForUpdates,
   compareVersions,
+  downloadFile,
   installPlan,
   manifestChecksum,
   parseChecksum,
@@ -146,8 +147,7 @@ test("checkForUpdates survives missing assets and HTTP errors", async () => {
   assert.match(limited.message, /Limite/);
 });
 
-test("checksum parsing and verification", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "infraorgit-checksum-"));
+test("checksum parsing and verification", async () => {  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "infraorgit-checksum-"));
   const file = path.join(dir, "package.zip");
   fs.writeFileSync(file, "payload");
   const hash = crypto.createHash("sha256").update("payload").digest("hex");
@@ -158,6 +158,96 @@ test("checksum parsing and verification", async () => {
     () => verifyChecksum(file, `${"0".repeat(64)}  package.zip`),
     /checksum/,
   );
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+function streamingResponse(chunks, headers = {}) {
+  const stream = new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(chunk);
+      controller.close();
+    },
+  });
+  return new Response(stream, { status: 200, headers });
+}
+
+function downloadDir() {
+  return fs.mkdtempSync(path.join(os.tmpdir(), "infraorgit-download-"));
+}
+
+test("downloadFile streams with content-length progress up to 100%", async () => {
+  const dir = downloadDir();
+  const file = path.join(dir, "package.zip");
+  const payload = Buffer.alloc(8192, 5);
+  const events = [];
+  await downloadFile("https://example.test/package.zip", file, {
+    fetchImpl: async () =>
+      streamingResponse([payload.subarray(0, 4096), payload.subarray(4096)], {
+        "content-length": String(payload.length),
+      }),
+    onProgress: (event) => events.push(event),
+  });
+  assert.deepEqual(fs.readFileSync(file), payload);
+  assert.ok(events.length >= 2, "the download must report progress");
+  for (let index = 1; index < events.length; index += 1)
+    assert.ok(events[index].received >= events[index - 1].received);
+  const last = events.at(-1);
+  assert.equal(last.received, payload.length);
+  assert.equal(last.total, payload.length);
+  assert.equal(last.percent, 100);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("downloadFile uses totalBytes and reports null percent without a size", async () => {
+  const dir = downloadDir();
+  const file = path.join(dir, "package.zip");
+  const payload = Buffer.alloc(1024, 1);
+  const sized = [];
+  await downloadFile("https://example.test/package.zip", file, {
+    totalBytes: payload.length * 2,
+    fetchImpl: async () => streamingResponse([payload]),
+    onProgress: (event) => sized.push(event),
+  });
+  assert.equal(sized.at(-1).total, payload.length * 2);
+  assert.equal(sized.at(-1).percent, 50);
+
+  const unsized = [];
+  await downloadFile("https://example.test/package.zip", file, {
+    fetchImpl: async () => streamingResponse([payload]),
+    onProgress: (event) => unsized.push(event),
+  });
+  assert.equal(unsized.at(-1).total, null);
+  assert.equal(unsized.at(-1).percent, null);
+  assert.deepEqual(fs.readFileSync(file), payload);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("downloadFile falls back to arrayBuffer and cleans up a failed stream", async () => {
+  const dir = downloadDir();
+  const file = path.join(dir, "package.zip");
+  await downloadFile("https://example.test/package.zip", file, {
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      arrayBuffer: async () => Buffer.from("payload"),
+    }),
+  });
+  assert.equal(fs.readFileSync(file, "utf8"), "payload");
+
+  const broken = new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.alloc(16, 1));
+      controller.error(new Error("rete interrotta"));
+    },
+  });
+  await assert.rejects(
+    () =>
+      downloadFile("https://example.test/package.zip", file, {
+        fetchImpl: async () => new Response(broken, { status: 200 }),
+      }),
+    /rete interrotta/,
+  );
+  assert.equal(fs.existsSync(file), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
