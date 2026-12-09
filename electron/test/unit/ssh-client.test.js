@@ -1,5 +1,9 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { spawnSync } = require("node:child_process");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
 const { EventEmitter } = require("node:events");
 
 const {
@@ -12,7 +16,7 @@ const {
   remoteJoin,
   runCommand,
   tmuxCommand,
-  tmuxSessionName,
+  tmuxSessionPrefix,
   uploadFile,
   verifyHostKey,
 } = require("../../ssh-client");
@@ -265,10 +269,13 @@ test("shell uses the requested terminal size and forwards resize", async () => {
   const command = written[0];
   assert.equal(command.startsWith(" "), true);
   assert.equal(command.endsWith("\n"), true);
-  assert.match(command, /tmux has-session -t infraorgit-console-deploy/);
-  assert.match(command, /tmux new-session -d -s infraorgit-console-deploy/);
+  assert.match(command, /list-sessions -F/);
+  assert.match(command, /session_attached/);
   assert.match(command, /tmux set-option -g mouse on/);
-  assert.match(command, /exec tmux attach -t infraorgit-console-deploy/);
+  assert.match(command, /attach -t "=/);
+  assert.equal(command.includes("exec "), false);
+  assert.equal(command.includes("\u001b"), false);
+  assert.match(command, /prefix='infraorgit-console-deploy-'/);
 });
 
 test("shell attaches to the API console session when provided", async () => {
@@ -299,11 +306,11 @@ test("shell attaches to the API console session when provided", async () => {
 
   await openShell(
     { host: "10.0.0.10", port: 22, username: "deploy", jumps: [] },
-    { tmuxSession: "infraorgit-console-mario-rossi" },
+    { tmuxSessionPrefix: "infraorgit-console-mario-rossi-" },
     FakeClient,
   );
   assert.equal(written.length, 1);
-  assert.match(written[0], /exec tmux attach -t infraorgit-console-mario-rossi/);
+  assert.match(written[0], /prefix='infraorgit-console-mario-rossi-'/);
 });
 
 test("shell still opens when the tmux bootstrap cannot be written", async () => {
@@ -347,35 +354,147 @@ test("shell still opens when the tmux bootstrap cannot be written", async () => 
   }
 });
 
-test("tmux session names are stable and sanitized", () => {
-  assert.equal(tmuxSessionName("Mario Rossi"), "infraorgit-console-mario-rossi");
-  assert.equal(tmuxSessionName("mario.rossi"), "infraorgit-console-mario-rossi");
-  assert.equal(tmuxSessionName("DOMAIN\\mario"), "infraorgit-console-domain-mario");
-  assert.equal(tmuxSessionName("mario:rossi"), "infraorgit-console-mario-rossi");
-  assert.equal(tmuxSessionName("José Núñez"), "infraorgit-console-jos-n-ez");
-  assert.equal(tmuxSessionName("a  --  b"), "infraorgit-console-a-b");
-  assert.equal(tmuxSessionName("-mario-"), "infraorgit-console-mario");
-  assert.equal(tmuxSessionName("mario_rossi"), "infraorgit-console-mario_rossi");
-  assert.equal(tmuxSessionName(""), "infraorgit-console-local");
-  assert.equal(tmuxSessionName(undefined), "infraorgit-console-local");
-  assert.equal(tmuxSessionName(null), "infraorgit-console-local");
-  assert.equal(tmuxSessionName("   "), "infraorgit-console-local");
+test("tmux session prefixes are stable and sanitized", () => {
+  assert.equal(tmuxSessionPrefix("Mario Rossi"), "infraorgit-console-mario-rossi-");
+  assert.equal(tmuxSessionPrefix("mario.rossi"), "infraorgit-console-mario-rossi-");
+  assert.equal(tmuxSessionPrefix("DOMAIN\\mario"), "infraorgit-console-domain-mario-");
+  assert.equal(tmuxSessionPrefix("mario:rossi"), "infraorgit-console-mario-rossi-");
+  assert.equal(tmuxSessionPrefix("José Núñez"), "infraorgit-console-jos-n-ez-");
+  assert.equal(tmuxSessionPrefix("a  --  b"), "infraorgit-console-a-b-");
+  assert.equal(tmuxSessionPrefix("-mario-"), "infraorgit-console-mario-");
+  assert.equal(tmuxSessionPrefix("mario_rossi"), "infraorgit-console-mario_rossi-");
+  assert.equal(tmuxSessionPrefix(""), "infraorgit-console-default-");
+  assert.equal(tmuxSessionPrefix(undefined), "infraorgit-console-default-");
+  assert.equal(tmuxSessionPrefix(null), "infraorgit-console-default-");
+  assert.equal(tmuxSessionPrefix("   "), "infraorgit-console-default-");
 
-  const long = tmuxSessionName("a".repeat(80));
+  const long = tmuxSessionPrefix("a".repeat(80));
   assert.equal(long.length, 48);
-  assert.equal(long, `infraorgit-console-${"a".repeat(48 - "infraorgit-console-".length)}`);
+  assert.equal(long.endsWith("-"), true);
+  assert.equal(long, `infraorgit-console-${"a".repeat(48 - "infraorgit-console-".length - 1)}-`);
 
-  const longDash = tmuxSessionName(`${"a".repeat(31)}-b`);
+  const longDash = tmuxSessionPrefix(`${"a".repeat(31)}-b`);
   assert.equal(longDash.length <= 48, true);
-  assert.equal(longDash.endsWith("-"), false);
+  assert.equal(longDash.endsWith("-"), true);
+  assert.equal(/--$/.test(longDash), false);
 });
 
-test("tmux command starts with a space and is idempotent on an existing session", () => {
-  const command = tmuxCommand("infraorgit-console-mario");
+/**
+ * Runs the generated bootstrap through /bin/sh with a fake tmux on PATH so the
+ * allocation rules are exercised for real.
+ */
+function tmuxScript(prefix) {
+  return tmuxCommand(prefix)
+    .replace(/^ sh -c '/, "")
+    .replace(/'$/, "");
+}
+
+function runTmuxBootstrap(prefix, { list = [], sessions = [] } = {}) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "infraorgit-tmux-"));
+  const log = path.join(directory, "calls.log");
+  const listFile = path.join(directory, "list.txt");
+  fs.writeFileSync(listFile, list.map((line) => `${line}\n`).join(""));
+  fs.writeFileSync(
+    path.join(directory, "tmux"),
+    [
+      "#!/bin/sh",
+      'printf "%s\\n" "$*" >> "$TMUX_LOG"',
+      'case "$1" in',
+      '  list-sessions) cat "$TMUX_LIST" ;;',
+      "  has-session)",
+      "    target=${3#=}",
+      "    for item in $TMUX_SESSIONS; do",
+      '      if [ "$item" = "$target" ]; then exit 0; fi',
+      "    done",
+      "    exit 1 ;;",
+      "esac",
+      "exit 0",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const result = spawnSync("/bin/sh", ["-c", tmuxScript(prefix)], {
+    env: {
+      ...process.env,
+      PATH: `${directory}:${process.env.PATH}`,
+      TMUX_LOG: log,
+      TMUX_LIST: listFile,
+      TMUX_SESSIONS: sessions.join(" "),
+    },
+    encoding: "utf8",
+  });
+  const calls = fs.existsSync(log)
+    ? fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean)
+    : [];
+  fs.rmSync(directory, { recursive: true, force: true });
+  return { calls, result };
+}
+
+test("tmux command starts with a space and never execs", () => {
+  const command = tmuxCommand("infraorgit-console-mario-");
   assert.equal(command.startsWith(" "), true);
-  assert.match(command, /tmux has-session -t infraorgit-console-mario/);
-  assert.match(command, /tmux new-session -d -s infraorgit-console-mario/);
+  assert.equal(command.startsWith(" sh -c '"), true);
+  assert.match(command, /list-sessions -F/);
+  assert.match(command, /session_attached/);
   assert.match(command, /tmux set-option -g mouse on/);
-  assert.match(command, /exec tmux attach -t infraorgit-console-mario/);
+  assert.match(command, /has-session -t "=\$prefix\$n"/);
+  assert.match(command, /new-session -d -s "\$sel"/);
+  assert.match(command, /attach -t "=\$sel"/);
+  assert.equal(command.includes("exec "), false);
+  assert.equal(command.includes("\u001b"), false);
+  assert.equal(command.includes("$'"), false);
+  assert.equal(command.includes("[["), false);
+  assert.equal(command.includes("local "), false);
   assert.match(command, /tmux non installato/);
 });
+
+test("tmux warns and skips when tmux is missing", () => {
+  const result = spawnSync("/bin/sh", ["-c", tmuxScript("infraorgit-console-mario-")], {
+    env: { PATH: "/nonexistent" },
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0);
+  assert.match(result.stdout, /tmux non installato/);
+  assert.equal(result.stdout.includes("\u001b"), true);
+});
+
+test("tmux attaches to the first free numbered session", () => {
+  const { calls } = runTmuxBootstrap("infraorgit-console-mario-", {
+    list: ["1 infraorgit-console-mario-1", "0 infraorgit-console-mario-2"],
+    sessions: ["infraorgit-console-mario-1", "infraorgit-console-mario-2"],
+  });
+  assert.equal(calls.includes("attach -t =infraorgit-console-mario-2"), true);
+  assert.equal(
+    calls.some((call) => call.startsWith("new-session")),
+    false,
+  );
+});
+
+test("tmux creates the first free number when every session is attached", () => {
+  const { calls } = runTmuxBootstrap("infraorgit-console-mario-", {
+    list: ["1 infraorgit-console-mario-1", "2 infraorgit-console-mario-2"],
+    sessions: ["infraorgit-console-mario-1", "infraorgit-console-mario-2"],
+  });
+  assert.equal(
+    calls.includes("new-session -d -s infraorgit-console-mario-3"),
+    true,
+  );
+  assert.equal(calls.includes("attach -t =infraorgit-console-mario-3"), true);
+});
+
+test("tmux matches the session name exactly, not by prefix", () => {
+  const { calls } = runTmuxBootstrap("infraorgit-console-mario-", {
+    list: [
+      "0 infraorgit-console-mario-1x",
+      "0 infraorgit-console-mario-extra",
+      "0 infraorgit-console-mario-rossi-1",
+    ],
+    sessions: [],
+  });
+  assert.equal(
+    calls.includes("new-session -d -s infraorgit-console-mario-1"),
+    true,
+  );
+  assert.equal(calls.includes("attach -t =infraorgit-console-mario-1"), true);
+});
+

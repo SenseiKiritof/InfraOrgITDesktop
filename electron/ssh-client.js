@@ -148,7 +148,7 @@ async function connectTarget(target, ClientClass = Client) {
 const TMUX_PREFIX = "infraorgit-console-";
 const TMUX_MAX_LENGTH = 48;
 
-function tmuxSessionName(value) {
+function tmuxSessionPrefix(value) {
   let suffix = "";
   for (const ch of String(value ?? "").toLowerCase()) {
     const next = /[a-z0-9_-]/.test(ch) ? ch : "-";
@@ -156,24 +156,55 @@ function tmuxSessionName(value) {
     suffix += next;
   }
   suffix = suffix.replace(/-+$/, "");
-  const name = `${TMUX_PREFIX}${suffix || "local"}`;
-  return name.length <= TMUX_MAX_LENGTH
-    ? name
-    : name.slice(0, TMUX_MAX_LENGTH).replace(/-+$/, "");
+  const prefix = `${TMUX_PREFIX}${suffix || "default"}-`;
+  return prefix.length <= TMUX_MAX_LENGTH
+    ? prefix
+    : `${prefix.slice(0, TMUX_MAX_LENGTH - 1).replace(/-+$/, "")}-`;
 }
 
-function tmuxCommand(session) {
+function tmuxCommand(prefix) {
   return (
-    " sh -c 'if command -v tmux >/dev/null 2>&1; then " +
-    `tmux has-session -t ${session} 2>/dev/null || tmux new-session -d -s ${session}; ` +
-    `tmux set-option -g mouse on 2>/dev/null || true; exec tmux attach -t ${session}; ` +
-    'else printf "\\033[33mtmux non installato: la sessione non sopravvive alla chiusura della console.\\033[0m\\n"; fi\''
+    " sh -c 'prefix=" +
+    `'${prefix}'` +
+    "\n" +
+    "if ! command -v tmux >/dev/null 2>&1; then\n" +
+    '  printf "\\033[33mtmux non installato: la sessione non sopravvive alla chiusura della console.\\033[0m\\n"\n' +
+    "else\n" +
+    "  tmux set-option -g mouse on 2>/dev/null || true\n" +
+    "  list=$(tmux list-sessions -F \"#{session_attached} #{session_name}\" 2>/dev/null)\n" +
+    '  sel=""\n' +
+    '  num=""\n' +
+    "  old_ifs=$IFS\n" +
+    "  IFS='\n'\n" +
+    "  for line in $list; do\n" +
+    "    attached=${line%% *}\n" +
+    "    name=${line#* }\n" +
+    '    digits=${name#"$prefix"}\n' +
+    '    if [ "$digits" = "$name" ]; then continue; fi\n' +
+    '    case "$digits" in ""|*[!0-9]*) continue ;; esac\n' +
+    '    if [ "$attached" != "0" ]; then continue; fi\n' +
+    '    if [ -z "$sel" ] || [ "$digits" -lt "$num" ]; then\n' +
+    "      sel=$name\n" +
+    "      num=$digits\n" +
+    "    fi\n" +
+    "  done\n" +
+    "  IFS=$old_ifs\n" +
+    '  if [ -z "$sel" ]; then\n' +
+    "    n=1\n" +
+    '    while tmux has-session -t "=$prefix$n" 2>/dev/null; do\n' +
+    "      n=$((n + 1))\n" +
+    "    done\n" +
+    '    sel=$prefix$n\n' +
+    '    tmux new-session -d -s "$sel"\n' +
+    "  fi\n" +
+    '  tmux attach -t "=$sel"\n' +
+    "fi'"
   );
 }
 
 async function openShell(
   target,
-  { cols = 100, rows = 30, tmuxSession } = {},
+  { cols = 100, rows = 30, tmuxSessionPrefix: sessionPrefix } = {},
   ClientClass = Client,
 ) {
   const connection = await connectTarget(target, ClientClass);
@@ -185,8 +216,8 @@ async function openShell(
       );
     });
     try {
-      const session = tmuxSession || tmuxSessionName(target.username);
-      stream.write(`${tmuxCommand(session)}\n`);
+      const prefix = sessionPrefix || tmuxSessionPrefix(target.username);
+      stream.write(`${tmuxCommand(prefix)}\n`);
     } catch (error) {
       // the plain shell still works without the tmux bootstrap
       console.warn("tmux bootstrap write failed", error.message);
@@ -426,7 +457,7 @@ module.exports = {
   renameFile,
   runCommand,
   tmuxCommand,
-  tmuxSessionName,
+  tmuxSessionPrefix,
   uploadFile,
   verifyHostKey,
 };
