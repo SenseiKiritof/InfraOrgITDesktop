@@ -1199,7 +1199,7 @@ async function openRemoteConsole(instance, serverId, cols, rows) {
     shell = await openShell(target, {
       cols,
       rows,
-      tmuxSession: target.consoleSession,
+      tmuxSessionPrefix: target.consoleSessionPrefix,
     });
   } catch (error) {
     if (executionId !== null) {
