@@ -381,7 +381,8 @@ test("tmux session prefixes are stable and sanitized", () => {
 
 /**
  * Runs the generated bootstrap through /bin/sh with a fake tmux on PATH so the
- * allocation rules are exercised for real.
+ * allocation rules are exercised for real. Windows has no /bin/sh, so the
+ * tests that call this helper are skipped there.
  */
 function tmuxScript(prefix) {
   return tmuxCommand(prefix)
@@ -448,7 +449,7 @@ test("tmux command starts with a space and never execs", () => {
   assert.match(command, /tmux non installato/);
 });
 
-test("tmux warns and skips when tmux is missing", () => {
+test("tmux warns and skips when tmux is missing", { skip: process.platform === "win32" }, () => {
   const result = spawnSync("/bin/sh", ["-c", tmuxScript("infraorgit-console-mario-")], {
     env: { PATH: "/nonexistent" },
     encoding: "utf8",
@@ -458,7 +459,7 @@ test("tmux warns and skips when tmux is missing", () => {
   assert.equal(result.stdout.includes("\u001b"), true);
 });
 
-test("tmux attaches to the first free numbered session", () => {
+test("tmux attaches to the first free numbered session", { skip: process.platform === "win32" }, () => {
   const { calls } = runTmuxBootstrap("infraorgit-console-mario-", {
     list: ["1 infraorgit-console-mario-1", "0 infraorgit-console-mario-2"],
     sessions: ["infraorgit-console-mario-1", "infraorgit-console-mario-2"],
@@ -470,7 +471,7 @@ test("tmux attaches to the first free numbered session", () => {
   );
 });
 
-test("tmux creates the first free number when every session is attached", () => {
+test("tmux creates the first free number when every session is attached", { skip: process.platform === "win32" }, () => {
   const { calls } = runTmuxBootstrap("infraorgit-console-mario-", {
     list: ["1 infraorgit-console-mario-1", "2 infraorgit-console-mario-2"],
     sessions: ["infraorgit-console-mario-1", "infraorgit-console-mario-2"],
@@ -482,7 +483,7 @@ test("tmux creates the first free number when every session is attached", () => 
   assert.equal(calls.includes("attach -t =infraorgit-console-mario-3"), true);
 });
 
-test("tmux matches the session name exactly, not by prefix", () => {
+test("tmux matches the session name exactly, not by prefix", { skip: process.platform === "win32" }, () => {
   const { calls } = runTmuxBootstrap("infraorgit-console-mario-", {
     list: [
       "0 infraorgit-console-mario-1x",
