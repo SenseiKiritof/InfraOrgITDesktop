@@ -11,6 +11,8 @@ const {
   openShell,
   remoteJoin,
   runCommand,
+  tmuxCommand,
+  tmuxSessionName,
   uploadFile,
   verifyHostKey,
 } = require("../../ssh-client");
@@ -213,6 +215,7 @@ test("command execution returns combined output and the exit code", async () => 
 test("shell uses the requested terminal size and forwards resize", async () => {
   const resized = [];
   const closed = [];
+  const written = [];
   class FakeClient {
     constructor() {
       this.handlers = {};
@@ -227,6 +230,10 @@ test("shell uses the requested terminal size and forwards resize", async () => {
     shell(options, callback) {
       this.shellOptions = options;
       callback(null, {
+        write(chunk) {
+          written.push(chunk);
+          return true;
+        },
         setWindow(rows, cols) {
           resized.push({ rows, cols });
         },
@@ -253,4 +260,122 @@ test("shell uses the requested terminal size and forwards resize", async () => {
   assert.deepEqual(resized, [{ rows: 43, cols: 132 }]);
   shell.close();
   assert.deepEqual(closed, [true]);
+
+  assert.equal(written.length, 1);
+  const command = written[0];
+  assert.equal(command.startsWith(" "), true);
+  assert.equal(command.endsWith("\n"), true);
+  assert.match(command, /tmux has-session -t infraorgit-console-deploy/);
+  assert.match(command, /tmux new-session -d -s infraorgit-console-deploy/);
+  assert.match(command, /tmux set-option -g mouse on/);
+  assert.match(command, /exec tmux attach -t infraorgit-console-deploy/);
+});
+
+test("shell attaches to the API console session when provided", async () => {
+  const written = [];
+  class FakeClient {
+    constructor() {
+      this.handlers = {};
+    }
+    once(name, handler) {
+      this.handlers[name] = handler;
+      return this;
+    }
+    connect() {
+      queueMicrotask(() => this.handlers.ready?.());
+    }
+    shell(_options, callback) {
+      callback(null, {
+        write(chunk) {
+          written.push(chunk);
+          return true;
+        },
+        setWindow() {},
+        end() {},
+      });
+    }
+    end() {}
+  }
+
+  await openShell(
+    { host: "10.0.0.10", port: 22, username: "deploy", jumps: [] },
+    { tmuxSession: "infraorgit-console-mario-rossi" },
+    FakeClient,
+  );
+  assert.equal(written.length, 1);
+  assert.match(written[0], /exec tmux attach -t infraorgit-console-mario-rossi/);
+});
+
+test("shell still opens when the tmux bootstrap cannot be written", async () => {
+  const warnings = [];
+  const original = console.warn;
+  console.warn = (...args) => warnings.push(args.join(" "));
+  class FakeClient {
+    constructor() {
+      this.handlers = {};
+    }
+    once(name, handler) {
+      this.handlers[name] = handler;
+      return this;
+    }
+    connect() {
+      queueMicrotask(() => this.handlers.ready?.());
+    }
+    shell(_options, callback) {
+      callback(null, {
+        write() {
+          throw new Error("channel closed");
+        },
+        setWindow() {},
+        end() {},
+      });
+    }
+    end() {}
+  }
+
+  try {
+    const shell = await openShell(
+      { host: "10.0.0.10", port: 22, username: "deploy", jumps: [] },
+      {},
+      FakeClient,
+    );
+    assert.equal(shell.stream !== undefined, true);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /channel closed/);
+  } finally {
+    console.warn = original;
+  }
+});
+
+test("tmux session names are stable and sanitized", () => {
+  assert.equal(tmuxSessionName("Mario Rossi"), "infraorgit-console-mario-rossi");
+  assert.equal(tmuxSessionName("mario.rossi"), "infraorgit-console-mario-rossi");
+  assert.equal(tmuxSessionName("DOMAIN\\mario"), "infraorgit-console-domain-mario");
+  assert.equal(tmuxSessionName("mario:rossi"), "infraorgit-console-mario-rossi");
+  assert.equal(tmuxSessionName("José Núñez"), "infraorgit-console-jos-n-ez");
+  assert.equal(tmuxSessionName("a  --  b"), "infraorgit-console-a-b");
+  assert.equal(tmuxSessionName("-mario-"), "infraorgit-console-mario");
+  assert.equal(tmuxSessionName("mario_rossi"), "infraorgit-console-mario_rossi");
+  assert.equal(tmuxSessionName(""), "infraorgit-console-local");
+  assert.equal(tmuxSessionName(undefined), "infraorgit-console-local");
+  assert.equal(tmuxSessionName(null), "infraorgit-console-local");
+  assert.equal(tmuxSessionName("   "), "infraorgit-console-local");
+
+  const long = tmuxSessionName("a".repeat(80));
+  assert.equal(long.length, 48);
+  assert.equal(long, `infraorgit-console-${"a".repeat(48 - "infraorgit-console-".length)}`);
+
+  const longDash = tmuxSessionName(`${"a".repeat(31)}-b`);
+  assert.equal(longDash.length <= 48, true);
+  assert.equal(longDash.endsWith("-"), false);
+});
+
+test("tmux command starts with a space and is idempotent on an existing session", () => {
+  const command = tmuxCommand("infraorgit-console-mario");
+  assert.equal(command.startsWith(" "), true);
+  assert.match(command, /tmux has-session -t infraorgit-console-mario/);
+  assert.match(command, /tmux new-session -d -s infraorgit-console-mario/);
+  assert.match(command, /tmux set-option -g mouse on/);
+  assert.match(command, /exec tmux attach -t infraorgit-console-mario/);
+  assert.match(command, /tmux non installato/);
 });

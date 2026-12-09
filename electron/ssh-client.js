@@ -145,9 +145,35 @@ async function connectTarget(target, ClientClass = Client) {
   }
 }
 
+const TMUX_PREFIX = "infraorgit-console-";
+const TMUX_MAX_LENGTH = 48;
+
+function tmuxSessionName(value) {
+  let suffix = "";
+  for (const ch of String(value ?? "").toLowerCase()) {
+    const next = /[a-z0-9_-]/.test(ch) ? ch : "-";
+    if (next === "-" && (suffix.length === 0 || suffix.endsWith("-"))) continue;
+    suffix += next;
+  }
+  suffix = suffix.replace(/-+$/, "");
+  const name = `${TMUX_PREFIX}${suffix || "local"}`;
+  return name.length <= TMUX_MAX_LENGTH
+    ? name
+    : name.slice(0, TMUX_MAX_LENGTH).replace(/-+$/, "");
+}
+
+function tmuxCommand(session) {
+  return (
+    " sh -c 'if command -v tmux >/dev/null 2>&1; then " +
+    `tmux has-session -t ${session} 2>/dev/null || tmux new-session -d -s ${session}; ` +
+    `tmux set-option -g mouse on 2>/dev/null || true; exec tmux attach -t ${session}; ` +
+    'else printf "\\033[33mtmux non installato: la sessione non sopravvive alla chiusura della console.\\033[0m\\n"; fi\''
+  );
+}
+
 async function openShell(
   target,
-  { cols = 100, rows = 30 } = {},
+  { cols = 100, rows = 30, tmuxSession } = {},
   ClientClass = Client,
 ) {
   const connection = await connectTarget(target, ClientClass);
@@ -158,6 +184,13 @@ async function openShell(
         (error, result) => (error ? reject(error) : resolve(result)),
       );
     });
+    try {
+      const session = tmuxSession || tmuxSessionName(target.username);
+      stream.write(`${tmuxCommand(session)}\n`);
+    } catch (error) {
+      // the plain shell still works without the tmux bootstrap
+      console.warn("tmux bootstrap write failed", error.message);
+    }
     return {
       stream,
       fingerprint: connection.fingerprint,
@@ -392,6 +425,8 @@ module.exports = {
   remoteJoin,
   renameFile,
   runCommand,
+  tmuxCommand,
+  tmuxSessionName,
   uploadFile,
   verifyHostKey,
 };
