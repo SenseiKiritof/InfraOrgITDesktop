@@ -1196,7 +1196,11 @@ async function openRemoteConsole(instance, serverId, cols, rows) {
   const executionId = started?.executionId ?? null;
   let shell;
   try {
-    shell = await openShell(target, { cols, rows });
+    shell = await openShell(target, {
+      cols,
+      rows,
+      tmuxSessionPrefix: target.consoleSessionPrefix,
+    });
   } catch (error) {
     if (executionId !== null) {
       await postRemoteJson(
