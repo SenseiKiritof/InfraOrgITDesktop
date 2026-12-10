@@ -68,6 +68,7 @@ class OfflineCache {
     this.memory = new Map();
     this.loaded = false;
     this.persistenceDisabled = null;
+    this.writing = Promise.resolve();
   }
 
   async initialize() {
@@ -95,7 +96,7 @@ class OfflineCache {
         "Archivio protetto non disponibile: la cache offline resta in memoria.",
       );
     }
-    this.load();
+    await this.load();
     return this;
   }
 
@@ -114,7 +115,7 @@ class OfflineCache {
     }
   }
 
-  load() {
+  async load() {
     if (this.loaded) return this.memory;
     this.loaded = true;
     this.persistenceDisabled = !this.encryptionAvailable();
@@ -130,8 +131,9 @@ class OfflineCache {
     }
 
     try {
-      const plaintext = this.safeStorage.decryptString(encrypted);
-      const payload = JSON.parse(plaintext);
+      const { result, shouldReEncrypt } =
+        await this.safeStorage.decryptStringAsync(encrypted);
+      const payload = JSON.parse(result);
       if (
         payload?.version !== VERSION ||
         !payload.entries ||
@@ -144,6 +146,7 @@ class OfflineCache {
         const entry = normalize(value);
         if (entry && /^https?:\/\//i.test(url)) this.memory.set(url, entry);
       }
+      if (shouldReEncrypt) this.persist();
     } catch {
       this.logger.warn("Cache offline illeggibile: verrà ricreata.");
     }
@@ -151,7 +154,6 @@ class OfflineCache {
   }
 
   get(instanceUrl) {
-    this.load();
     const entry = this.memory.get(instanceUrl);
     return entry ? clone(entry) : null;
   }
@@ -164,34 +166,35 @@ class OfflineCache {
       this.logger.warn("Cache offline troppo grande: scrittura ignorata.");
       return false;
     }
-    this.load();
     this.memory.set(instanceUrl, entry);
     this.persist();
     return true;
   }
 
   delete(instanceUrl) {
-    this.load();
     const existed = this.memory.delete(instanceUrl);
     if (existed) this.persist();
     return existed;
   }
 
   clear() {
-    this.load();
     this.memory.clear();
     this.persist();
   }
 
   persist() {
-    if (this.persistenceDisabled) return false;
-    this.loaded = true;
+    this.writing = this.writing.then(() => this.write());
+    return this.writing;
+  }
+
+  async write() {
+    if (this.persistenceDisabled || !this.loaded) return false;
     try {
       const plaintext = JSON.stringify({
         version: VERSION,
         entries: Object.fromEntries(this.memory),
       });
-      const encrypted = this.safeStorage.encryptString(plaintext);
+      const encrypted = await this.safeStorage.encryptStringAsync(plaintext);
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       const temporary = `${this.file}.${process.pid}.tmp`;
       fs.writeFileSync(temporary, encrypted, { mode: 0o600 });

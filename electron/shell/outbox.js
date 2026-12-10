@@ -90,6 +90,7 @@ class Outbox {
     this.events = [];
     this.loaded = false;
     this.persistenceDisabled = null;
+    this.writing = Promise.resolve();
   }
 
   async initialize() {
@@ -117,7 +118,7 @@ class Outbox {
         "Archivio protetto non disponibile: la coda eventi resta in memoria.",
       );
     }
-    this.load();
+    await this.load();
     return this;
   }
 
@@ -136,7 +137,7 @@ class Outbox {
     }
   }
 
-  load() {
+  async load() {
     if (this.loaded) return this.events;
     this.loaded = true;
     this.persistenceDisabled = !this.encryptionAvailable();
@@ -152,7 +153,9 @@ class Outbox {
     }
 
     try {
-      const payload = JSON.parse(this.safeStorage.decryptString(encrypted));
+      const { result, shouldReEncrypt } =
+        await this.safeStorage.decryptStringAsync(encrypted);
+      const payload = JSON.parse(result);
       if (payload?.version !== VERSION || !Array.isArray(payload.events)) {
         this.logger.warn("Coda eventi non riconosciuta.");
         return this.events;
@@ -162,6 +165,7 @@ class Outbox {
       if (!this.verify()) {
         this.logger.warn("Coda eventi locale non integra: hash non valido.");
       }
+      if (shouldReEncrypt) this.persist();
     } catch {
       this.logger.warn("Coda eventi illeggibile: verrà ricreata.");
     }
@@ -182,7 +186,6 @@ class Outbox {
   }
 
   append(value) {
-    this.load();
     if (this.events.length >= MAX_EVENTS) {
       this.logger.warn("Coda eventi piena: evento non accodato.");
       return null;
@@ -205,7 +208,6 @@ class Outbox {
   }
 
   list(instanceUrl = null) {
-    this.load();
     return instanceUrl
       ? this.events.filter((entry) => entry.instanceUrl === instanceUrl)
       : [...this.events];
@@ -221,7 +223,6 @@ class Outbox {
   remove(eventIds) {
     const drop = new Set(eventIds || []);
     if (drop.size === 0) return 0;
-    this.load();
     const before = this.events.length;
     this.events = this.events.filter((entry) => !drop.has(entry.eventId));
     const removed = before - this.events.length;
@@ -233,7 +234,6 @@ class Outbox {
   }
 
   removeInstance(instanceUrl) {
-    this.load();
     const before = this.events.length;
     this.events = this.events.filter((entry) => entry.instanceUrl !== instanceUrl);
     if (this.events.length !== before) {
@@ -265,14 +265,17 @@ class Outbox {
   }
 
   clear() {
-    this.load();
     this.events = [];
     this.persist();
   }
 
   persist() {
-    if (this.persistenceDisabled) return false;
-    this.loaded = true;
+    this.writing = this.writing.then(() => this.write());
+    return this.writing;
+  }
+
+  async write() {
+    if (this.persistenceDisabled || !this.loaded) return false;
     try {
       const plaintext = JSON.stringify({
         version: VERSION,
@@ -282,7 +285,7 @@ class Outbox {
         this.logger.warn("Coda eventi troppo grande: scrittura ignorata.");
         return false;
       }
-      const encrypted = this.safeStorage.encryptString(plaintext);
+      const encrypted = await this.safeStorage.encryptStringAsync(plaintext);
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       const temporary = `${this.file}.${process.pid}.tmp`;
       fs.writeFileSync(temporary, encrypted, { mode: 0o600 });
