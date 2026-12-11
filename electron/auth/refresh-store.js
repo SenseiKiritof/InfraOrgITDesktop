@@ -29,6 +29,7 @@ class RefreshTokenStore {
     this.memory = new Map();
     this.loaded = false;
     this.persistenceDisabled = null;
+    this.writing = Promise.resolve();
   }
 
   /**
@@ -78,7 +79,7 @@ class RefreshTokenStore {
     }
   }
 
-  load() {
+  async load() {
     if (this.loaded) return this.memory;
     this.loaded = true;
     const available = this.encryptionAvailable();
@@ -101,8 +102,9 @@ class RefreshTokenStore {
     }
 
     try {
-      const plaintext = this.safeStorage.decryptString(encrypted);
-      const payload = JSON.parse(plaintext);
+      const { result, shouldReEncrypt } =
+        await this.safeStorage.decryptStringAsync(encrypted);
+      const payload = JSON.parse(result);
       if (payload?.version !== VERSION || !payload.tokens || typeof payload.tokens !== "object") {
         this.logger.warn("Archivio token desktop non riconosciuto.");
         return this.memory;
@@ -111,6 +113,7 @@ class RefreshTokenStore {
         const valid = normalizeToken(token);
         if (valid && /^https?:\/\//i.test(url)) this.memory.set(url, valid);
       }
+      if (shouldReEncrypt) this.persist();
     } catch {
       this.logger.warn(
         "Archivio token desktop illeggibile: accedi di nuovo dalla pagina di login.",
@@ -120,41 +123,41 @@ class RefreshTokenStore {
   }
 
   get(instanceUrl) {
-    this.load();
     return this.memory.get(instanceUrl) || null;
   }
 
   set(instanceUrl, refreshToken) {
     const token = normalizeToken(refreshToken);
     if (!token) return false;
-    this.load();
     this.memory.set(instanceUrl, token);
     this.persist();
     return true;
   }
 
   delete(instanceUrl) {
-    this.load();
     const existed = this.memory.delete(instanceUrl);
     if (existed) this.persist();
     return existed;
   }
 
   clear() {
-    this.load();
     this.memory.clear();
     this.persist();
   }
 
   persist() {
-    if (this.persistenceDisabled) return false;
-    this.loaded = true;
+    this.writing = this.writing.then(() => this.write());
+    return this.writing;
+  }
+
+  async write() {
+    if (this.persistenceDisabled || !this.loaded) return false;
     try {
       const plaintext = JSON.stringify({
         version: VERSION,
         tokens: Object.fromEntries(this.memory),
       });
-      const encrypted = this.safeStorage.encryptString(plaintext);
+      const encrypted = await this.safeStorage.encryptStringAsync(plaintext);
       const directory = path.dirname(this.file);
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
       const temporary = `${this.file}.${process.pid}.tmp`;

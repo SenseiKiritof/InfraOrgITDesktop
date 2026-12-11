@@ -567,12 +567,11 @@ function localDataDirectory(local) {
     : path.join(root, "instances", local.id);
 }
 
+// Set once at startup: the synchronous isEncryptionAvailable() is deprecated.
+let credentialStorageProtected = false;
+
 function protectedCredentialStorage() {
-  try {
-    return Boolean(safeStorage?.isEncryptionAvailable?.());
-  } catch {
-    return false;
-  }
+  return credentialStorageProtected;
 }
 
 function publicState() {
@@ -1196,7 +1195,11 @@ async function openRemoteConsole(instance, serverId, cols, rows) {
   const executionId = started?.executionId ?? null;
   let shell;
   try {
-    shell = await openShell(target, { cols, rows });
+    shell = await openShell(target, {
+      cols,
+      rows,
+      tmuxSessionPrefix: target.consoleSessionPrefix,
+    });
   } catch (error) {
     if (executionId !== null) {
       await postRemoteJson(
@@ -4024,7 +4027,10 @@ if (!hasLock) {
       safeStorage,
     });
     await tokenStore.initialize();
-    tokenStore.load();
+    await tokenStore.load();
+    credentialStorageProtected = Boolean(
+      await safeStorage.isAsyncEncryptionAvailable().catch(() => false),
+    );
     offlineCache = new OfflineCache({
       file: path.join(app.getPath("userData"), "offline-cache.bin"),
       safeStorage,
@@ -4244,6 +4250,11 @@ if (!hasLock) {
       await tunnelProjection?.flush(2000);
       tunnelProjection?.dispose();
       desktopAuth?.dispose();
+      await Promise.all(
+        [tokenStore, offlineCache, outbox, credentialVault, deviceIdentity].map(
+          (store) => store?.writing,
+        ),
+      );
       app.quit();
     })();
   });

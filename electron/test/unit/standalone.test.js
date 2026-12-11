@@ -38,7 +38,7 @@ test("standalone supervisor starts a local sidecar with protected configuration"
         getVersion: () => "0.3.15",
       },
       safeStorage: {
-        isEncryptionAvailable: () => false,
+        isAsyncEncryptionAvailable: async () => false,
       },
       allowUnprotectedCredentialKey: true,
       logger: { log() {}, warn() {}, error() {} },
@@ -105,7 +105,7 @@ test("standalone aborts cleanly while quitting", async () => {
         getPath: () => userData,
         getVersion: () => "0.4.1",
       },
-      safeStorage: { isEncryptionAvailable: () => false },
+      safeStorage: { isAsyncEncryptionAvailable: async () => false },
       allowUnprotectedCredentialKey: true,
       logger: { log() {}, warn() {}, error() {} },
       shouldAbort: () => true,
@@ -145,7 +145,7 @@ test("standalone requires explicit consent for an unprotected credential key", a
             getPath: () => userData,
             getVersion: () => "0.3.19",
           },
-          safeStorage: { isEncryptionAvailable: () => false },
+          safeStorage: { isAsyncEncryptionAvailable: async () => false },
           logger: { log() {}, warn() {}, error() {} },
           spawnProcess: () => {
             throw new Error("il sidecar non deve partire");
@@ -199,7 +199,7 @@ test("standalone instances keep separate data directories", async () => {
           getPath: () => userData,
           getVersion: () => "0.4.0",
         },
-        safeStorage: { isEncryptionAvailable: () => false },
+        safeStorage: { isAsyncEncryptionAvailable: async () => false },
         allowUnprotectedCredentialKey: true,
         dataDirectory: path.join(userData, "standalone", "instances", name),
         logName: `standalone-api-${name}.log`,
@@ -265,7 +265,7 @@ test("standalone supervisor restarts the sidecar once", async () => {
         getPath: () => userData,
         getVersion: () => "0.3.15",
       },
-      safeStorage: { isEncryptionAvailable: () => false },
+      safeStorage: { isAsyncEncryptionAvailable: async () => false },
       allowUnprotectedCredentialKey: true,
       logger: { log() {}, warn() {}, error() {} },
       spawnProcess: () => {

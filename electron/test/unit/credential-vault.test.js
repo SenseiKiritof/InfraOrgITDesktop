@@ -11,11 +11,15 @@ const payload = { aad: "a", wrappedKey: "b", nonce: "c", ciphertext: "d", tag: "
 
 function fakeSafeStorage() {
   return {
-    isEncryptionAvailable: () => true,
-    encryptString: (value) =>
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (value) =>
       Buffer.from(Buffer.from(`enc:${value}`, "utf8").toString("base64")),
-    decryptString: (value) =>
-      Buffer.from(String(value), "base64").toString("utf8").replace(/^enc:/, ""),
+    decryptStringAsync: async (value) => ({
+      shouldReEncrypt: false,
+      result: Buffer.from(String(value), "base64")
+        .toString("utf8")
+        .replace(/^enc:/, ""),
+    }),
     getSelectedStorageBackend: () => "keychain",
   };
 }
@@ -60,6 +64,7 @@ test("credential vault persists only AllowOffline entries", async () => {
     payload,
   });
   assert.equal(vault.list(instance).length, 2);
+  await vault.writing;
 
   const reloaded = await new CredentialVault({
     file,
@@ -71,5 +76,6 @@ test("credential vault persists only AllowOffline entries", async () => {
   assert.equal(vault.get(instance, 1).payload.ciphertext, "d");
   assert.equal(vault.remove(instance, 1), true);
   assert.equal(vault.list(instance).length, 1);
+  await vault.writing;
   fs.rmSync(dir, { recursive: true, force: true });
 });
