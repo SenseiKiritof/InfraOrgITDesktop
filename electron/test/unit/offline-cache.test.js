@@ -10,11 +10,15 @@ const instance = "https://infra.example.com";
 
 function fakeSafeStorage({ available = true } = {}) {
   return {
-    isEncryptionAvailable: () => available,
-    encryptString: (value) =>
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (value) =>
       Buffer.from(Buffer.from(`enc:${value}`, "utf8").toString("base64")),
-    decryptString: (value) =>
-      Buffer.from(String(value), "base64").toString("utf8").replace(/^enc:/, ""),
+    decryptStringAsync: async (value) => ({
+      shouldReEncrypt: false,
+      result: Buffer.from(String(value), "base64")
+        .toString("utf8")
+        .replace(/^enc:/, ""),
+    }),
     getSelectedStorageBackend: () => (available ? "keychain" : "basic_text"),
   };
 }
@@ -41,6 +45,7 @@ test("offline cache persists targets and policy encrypted", async () => {
     }),
     true,
   );
+  await cache.writing;
   const stored = fs.readFileSync(file, "utf8");
   assert.doesNotMatch(stored, /srv/);
 
@@ -57,6 +62,7 @@ test("offline cache persists targets and policy encrypted", async () => {
 
   reloaded.delete(instance);
   assert.equal(reloaded.get(instance), null);
+  await reloaded.writing;
 
   fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -45,6 +45,7 @@ class CredentialVault {
     this.entries = new Map();
     this.loaded = false;
     this.persistenceDisabled = null;
+    this.writing = Promise.resolve();
   }
 
   async initialize() {
@@ -72,7 +73,7 @@ class CredentialVault {
         "Archivio protetto non disponibile: le credenziali offline restano in memoria.",
       );
     }
-    this.load();
+    await this.load();
     return this;
   }
 
@@ -91,7 +92,7 @@ class CredentialVault {
     }
   }
 
-  load() {
+  async load() {
     if (this.loaded) return this.entries;
     this.loaded = true;
     this.persistenceDisabled = !this.encryptionAvailable();
@@ -105,7 +106,9 @@ class CredentialVault {
       return this.entries;
     }
     try {
-      const payload = JSON.parse(this.safeStorage.decryptString(encrypted));
+      const { result, shouldReEncrypt } =
+        await this.safeStorage.decryptStringAsync(encrypted);
+      const payload = JSON.parse(result);
       if (payload?.version !== VERSION || !Array.isArray(payload.entries))
         return this.entries;
       for (const raw of payload.entries) {
@@ -113,6 +116,7 @@ class CredentialVault {
         if (!entry || !entry.allowOffline) continue;
         this.entries.set(keyOf(entry.instanceUrl, entry.credentialId), entry);
       }
+      if (shouldReEncrypt) this.persist();
     } catch {
       this.logger.warn("Credenziali offline illeggibili: archivio ricreato.");
     }
@@ -122,7 +126,6 @@ class CredentialVault {
   put(entry) {
     const value = normalize(entry);
     if (!value) throw new Error("Credenziale non valida.");
-    this.load();
     const key = keyOf(value.instanceUrl, value.credentialId);
     this.entries.set(key, value);
     // Always rewrite: a credential switched from AllowOffline to memory-only
@@ -132,12 +135,10 @@ class CredentialVault {
   }
 
   get(instanceUrl, credentialId) {
-    this.load();
     return this.entries.get(keyOf(instanceUrl, Number(credentialId))) || null;
   }
 
   list(instanceUrl = null, downloadedBy = null) {
-    this.load();
     return [...this.entries.values()]
       .filter((entry) => !instanceUrl || entry.instanceUrl === instanceUrl)
       .filter(
@@ -157,7 +158,6 @@ class CredentialVault {
   }
 
   remove(instanceUrl, credentialId) {
-    this.load();
     const removed = this.entries.delete(
       keyOf(instanceUrl, Number(credentialId)),
     );
@@ -166,7 +166,6 @@ class CredentialVault {
   }
 
   clearInstance(instanceUrl) {
-    this.load();
     let changed = false;
     for (const [key, entry] of [...this.entries]) {
       if (entry.instanceUrl !== instanceUrl) continue;
@@ -177,19 +176,22 @@ class CredentialVault {
   }
 
   clear() {
-    this.load();
     this.entries.clear();
     this.persist();
   }
 
   persist() {
-    if (this.persistenceDisabled) return false;
-    this.loaded = true;
+    this.writing = this.writing.then(() => this.write());
+    return this.writing;
+  }
+
+  async write() {
+    if (this.persistenceDisabled || !this.loaded) return false;
     try {
       const entries = [...this.entries.values()].filter(
         (entry) => entry.allowOffline,
       );
-      const encrypted = this.safeStorage.encryptString(
+      const encrypted = await this.safeStorage.encryptStringAsync(
         JSON.stringify({ version: VERSION, entries }),
       );
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });

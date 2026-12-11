@@ -10,11 +10,15 @@ const instance = "https://infra.example.com";
 
 function fakeSafeStorage(available = true) {
   return {
-    isEncryptionAvailable: () => available,
-    encryptString: (value) =>
+    isAsyncEncryptionAvailable: async () => available,
+    encryptStringAsync: async (value) =>
       Buffer.from(Buffer.from(`enc:${value}`, "utf8").toString("base64")),
-    decryptString: (value) =>
-      Buffer.from(String(value), "base64").toString("utf8").replace(/^enc:/, ""),
+    decryptStringAsync: async (value) => ({
+      shouldReEncrypt: false,
+      result: Buffer.from(String(value), "base64")
+        .toString("utf8")
+        .replace(/^enc:/, ""),
+    }),
     getSelectedStorageBackend: () => (available ? "keychain" : "basic_text"),
   };
 }
@@ -54,6 +58,7 @@ test("outbox persists a hash-chained queue and removes synced events", async () 
   assert.ok(first.hash);
   assert.equal(second.prevHash, first.hash);
   assert.equal(outbox.verify(), true);
+  await outbox.writing;
 
   const reloaded = await new Outbox({
     file,
@@ -74,6 +79,7 @@ test("outbox persists a hash-chained queue and removes synced events", async () 
   assert.equal(reloaded.list("https://other.example.com")[0].attempts, 1);
   reloaded.removeInstance("https://other.example.com");
   assert.equal(reloaded.count(), 0);
+  await reloaded.writing;
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
@@ -86,6 +92,7 @@ test("outbox detects tampering and works without encryption", async () => {
     logger: { warn: () => {} },
   }).initialize();
   outbox.append({ instanceUrl: instance, kind: "check.tcp" });
+  await outbox.writing;
   outbox.events[0].targetHost = "evil.example.com";
   assert.equal(outbox.verify(), false);
 

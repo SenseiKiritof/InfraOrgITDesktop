@@ -9,11 +9,15 @@ const { DeviceIdentity } = require("../../auth/device-identity");
 
 function fakeSafeStorage() {
   return {
-    isEncryptionAvailable: () => true,
-    encryptString: (value) =>
+    isAsyncEncryptionAvailable: async () => true,
+    encryptStringAsync: async (value) =>
       Buffer.from(Buffer.from(`enc:${value}`, "utf8").toString("base64")),
-    decryptString: (value) =>
-      Buffer.from(String(value), "base64").toString("utf8").replace(/^enc:/, ""),
+    decryptStringAsync: async (value) => ({
+      shouldReEncrypt: false,
+      result: Buffer.from(String(value), "base64")
+        .toString("utf8")
+        .replace(/^enc:/, ""),
+    }),
     getSelectedStorageBackend: () => "keychain",
   };
 }
@@ -62,6 +66,7 @@ test("device identity persists and decrypts a device-sealed payload", async () =
     name: "cred",
     secret: "s3cret",
   });
+  await identity.writing;
 
   const reloaded = await new DeviceIdentity({
     file,
