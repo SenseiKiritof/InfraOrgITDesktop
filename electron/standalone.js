@@ -32,7 +32,7 @@ function health(url) {
   });
 }
 
-function localSecret(
+async function localSecret(
   file,
   safeStorage,
   logger = console,
@@ -42,7 +42,7 @@ function localSecret(
   if (fs.existsSync(file)) {
     try {
       return {
-        value: safeStorage.decryptString(fs.readFileSync(file)),
+        value: (await safeStorage.decryptStringAsync(fs.readFileSync(file))).result,
         storage: "safeStorage",
       };
     } catch {
@@ -58,14 +58,16 @@ function localSecret(
   const secret = crypto.randomBytes(32).toString("base64");
   let available = false;
   try {
-    available = Boolean(safeStorage?.isEncryptionAvailable?.());
+    available = Boolean(await safeStorage?.isAsyncEncryptionAvailable?.());
   } catch {
     available = false;
   }
   if (available) {
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-      fs.writeFileSync(file, safeStorage.encryptString(secret), { mode: 0o600 });
+      fs.writeFileSync(file, await safeStorage.encryptStringAsync(secret), {
+        mode: 0o600,
+      });
       return { value: secret, storage: "safeStorage" };
     } catch {
       // Fall through to the explicit 0600 fallback.
@@ -166,7 +168,7 @@ async function startStandalone({
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
   const secret = crypto.randomBytes(32).toString("hex");
-  const keyInfo = localSecret(
+  const keyInfo = await localSecret(
     path.join(dataRoot, "credential-key.bin"),
     safeStorage,
     logger,

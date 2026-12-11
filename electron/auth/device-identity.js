@@ -26,6 +26,7 @@ class DeviceIdentity {
     this.publicKeyPem = "";
     this.fingerprint = "";
     this.persistenceDisabled = null;
+    this.writing = Promise.resolve();
   }
 
   async initialize() {
@@ -53,11 +54,11 @@ class DeviceIdentity {
         "Archivio protetto non disponibile: la chiave dispositivo resta in memoria.",
       );
     }
-    if (!this.load()) this.generate();
+    if (!(await this.load())) this.generate();
     return this;
   }
 
-  load() {
+  async load() {
     if (this.persistenceDisabled) return false;
     let encrypted;
     try {
@@ -68,7 +69,9 @@ class DeviceIdentity {
       return false;
     }
     try {
-      const payload = JSON.parse(this.safeStorage.decryptString(encrypted));
+      const { result, shouldReEncrypt } =
+        await this.safeStorage.decryptStringAsync(encrypted);
+      const payload = JSON.parse(result);
       if (
         payload?.version !== VERSION ||
         typeof payload.privateKeyPem !== "string" ||
@@ -76,6 +79,7 @@ class DeviceIdentity {
       )
         return false;
       this.setKeys(payload.publicKeyPem, payload.privateKeyPem);
+      if (shouldReEncrypt) this.persist();
       return Boolean(this.publicKeyPem && this.privateKeyPem);
     } catch {
       this.logger.warn("Chiave dispositivo illeggibile: ne verrà generata una nuova.");
@@ -105,6 +109,11 @@ class DeviceIdentity {
   }
 
   persist() {
+    this.writing = this.writing.then(() => this.write());
+    return this.writing;
+  }
+
+  async write() {
     if (this.persistenceDisabled) return false;
     try {
       const plaintext = JSON.stringify({
@@ -112,7 +121,7 @@ class DeviceIdentity {
         publicKeyPem: this.publicKeyPem,
         privateKeyPem: this.privateKeyPem,
       });
-      const encrypted = this.safeStorage.encryptString(plaintext);
+      const encrypted = await this.safeStorage.encryptStringAsync(plaintext);
       fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 });
       const temporary = `${this.file}.${process.pid}.tmp`;
       fs.writeFileSync(temporary, encrypted, { mode: 0o600 });
