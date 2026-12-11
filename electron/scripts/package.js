@@ -46,12 +46,24 @@ packager({
     : undefined,
   ignore: [
     /^\/test($|\/)/,
+    /^\/dist($|\/)/,
     /^\/README\.md$/,
     /^\/package-lock\.json$/,
     /^\/scripts($|\/)/,
   ],
 })
-  .then((paths) => console.log(`Packaged: ${paths.join(", ")}`))
+  .then(async (paths) => {
+    console.log(`Packaged: ${paths.join(", ")}`);
+    // A real signature keeps the macOS keychain ACL valid between builds; on
+    // other platforms, or without an identity, the output stays ad-hoc.
+    if (platform === "darwin" && process.platform === "darwin") {
+      const { signApp } = require("./sign-mac");
+      for (const output of paths) {
+        const app = path.join(output, "InfraOrgIT.app");
+        if (fs.existsSync(app)) await signApp(app);
+      }
+    }
+  })
   .catch((error) => {
     console.error(error);
     process.exitCode = 1;

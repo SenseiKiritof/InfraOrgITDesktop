@@ -281,8 +281,19 @@ Output goes to `electron/dist/InfraOrgIT-<platform>-<arch>/`, with the app as
 Linux. The scripts select `assets/icon.icns`, `assets/icon.ico` or
 `assets/icon.png` per platform; `python3 scripts/make-icons.py` regenerates
 them from the brand mark. They enable `--asar`, overwrite an existing output
-and ignore `test/`, `README.md`, `package-lock.json` and the packaging scripts;
-production dependencies such as `ws` are packaged.
+and ignore `test/`, `dist/`, `README.md`, `package-lock.json` and the packaging
+scripts; production dependencies such as `ws` are packaged.
+
+On macOS the script signs the app with the first available `Developer ID
+Application` or `Apple Development` identity
+(`security find-identity -v -p codesigning`, or `MACOS_SIGN_IDENTITY`). The
+signature matters beyond distribution: the keychain ACL of the `safeStorage`
+key records the app's code identity, so an ad-hoc bundle gets a new hash on
+every rebuild and macOS shows the "wants to use the key" prompt again. A real
+signature pins the ACL to the identifier and certificate instead. The sidecar
+binary under `Contents/Resources/standalone` gets `scripts/entitlements.mac.plist`
+(JIT and unsigned executable memory for the .NET host). Without an identity the
+build still succeeds and stays ad-hoc, as before.
 
 The `publish` workflow runs Electron Packager for all four release targets and
 builds these archives:
