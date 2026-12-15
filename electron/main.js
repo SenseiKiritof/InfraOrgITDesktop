@@ -26,6 +26,9 @@ const { DeviceIdentity } = require("./auth/device-identity");
 const { planDeviceLogin } = require("./auth/login-policy");
 const { InstanceStore, localStartupFlag } = require("./shell/instances");
 const { CredentialVault } = require("./shell/credential-vault");
+const {
+  reconcileCredentialVersions,
+} = require("./shell/credential-rotation");
 const { OfflineCache } = require("./shell/offline-cache");
 const { Outbox } = require("./shell/outbox");
 const { SettingsStore, THEMES } = require("./shell/settings");
@@ -824,21 +827,15 @@ async function listCredentials(instanceUrl) {
       instanceUrl,
       "/api/server-credentials/downloadable",
     );
+    const reconciled = reconcileCredentialVersions(
+      credentialVault,
+      instanceUrl,
+      items,
+    );
     return {
       offline: false,
-      items: (Array.isArray(items) ? items : []).map((item) => {
-        let cached = credentialVault?.get(instanceUrl, item.id);
-        if (
-          cached &&
-          cached.version > 0 &&
-          item.version > 0 &&
-          cached.version !== item.version
-        ) {
-          credentialVault.remove(instanceUrl, item.id);
-          cached = null;
-        }
-        return { ...item, cached: Boolean(cached) };
-      }),
+      changedCount: reconciled.changedIds.length,
+      items: reconciled.items,
     };
   } catch (error) {
     const currentUser =
@@ -917,6 +914,12 @@ async function downloadCredential(instanceUrl, credentialId) {
 
 function forgetCredential(instanceUrl, credentialId) {
   return credentialVault?.remove(instanceUrl, credentialId) || false;
+}
+
+function clearLocalCredentials(instanceUrl) {
+  const cleared = credentialVault?.list(instanceUrl).length || 0;
+  credentialVault?.clearInstance(instanceUrl);
+  return { cleared };
 }
 
 async function flushOutbox() {
@@ -2666,6 +2669,10 @@ function registerIpc() {
   handle("manager:forget-credential", (url, credentialId) => {
     if (!instanceStore.get(url)) throw new Error("Istanza non trovata.");
     return forgetCredential(url, credentialId);
+  });
+  handle("manager:clear-credentials", (url) => {
+    if (!instanceStore.get(url)) throw new Error("Istanza non trovata.");
+    return clearLocalCredentials(url);
   });
   handle("manager:run-check", async (url, input = {}) => {
     const instance = instanceStore.get(url);
