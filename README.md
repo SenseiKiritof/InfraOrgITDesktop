@@ -217,12 +217,17 @@ while a process or helper is still starting can leave dyld unable to load
 the main process, gives the helpers a moment to exit, extracts to
 `InfraOrgIT.app.new` and only then swaps it into place.
 
-> The packages are unsigned. macOS Gatekeeper blocks a downloaded app until it
-> is allowed in **System Settings → Privacy & Security** (or the quarantine
-> attribute is removed with `xattr -dr com.apple.quarantine InfraOrgIT.app`),
-> and Windows SmartScreen shows an unknown-publisher warning. Developer ID
-> signing, macOS notarization and Windows Authenticode signing remain
-> follow-ups. Verify the SHA-256 checksum before running an archive.
+> The packages are unsigned unless the signing secrets are configured. Without
+> them macOS Gatekeeper blocks a downloaded app until it is allowed in
+> **System Settings → Privacy & Security** (or the quarantine attribute is
+> removed with `xattr -dr com.apple.quarantine InfraOrgIT.app`) and Windows
+> SmartScreen shows an unknown-publisher warning. With the secrets
+> (`MACOS_CERTIFICATE_P12`/`MACOS_CERTIFICATE_PASSWORD`/
+> `MACOS_KEYCHAIN_PASSWORD`, `APPLE_ID`/`APPLE_APP_PASSWORD`/`APPLE_TEAM_ID`,
+> `WINDOWS_CERTIFICATE_PFX`/`WINDOWS_CERTIFICATE_PASSWORD`) the publish workflow
+> signs with Developer ID, notarizes and staples the macOS app and signs the
+> Windows executables with Authenticode. Verify the SHA-256 checksum before
+> running an archive.
 
 ## Updates
 
@@ -239,8 +244,8 @@ on Linux). The helper also sleeps one second after the main PID disappears so
 renderer and GPU helpers can release the old bundle. The platform-specific
 helper is tested on macOS against a temporary bundle.
 
-The packages are still unsigned, so TLS and the GitHub-published checksum are
-the integrity controls; code signing remains a follow-up. Unauthenticated
+The packages are signed only when the release secrets are configured; without
+them TLS and the GitHub-published checksum are the integrity controls. Unauthenticated
 GitHub checks are limited to 60 requests per hour, which the six-hour schedule
 stays well below.
 
