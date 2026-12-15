@@ -1,11 +1,12 @@
 name: publish
 
 # Packages the Electron shell for macOS (arm64 and x64), Windows x64 and
-# Linux x64. The packages are unsigned: Developer ID signing, macOS
-# notarization and Windows Authenticode signing are follow-ups. Every archive
-# ships with a .sha256 file, and the release adds a `checksums.txt` manifest
-# signed with UPDATE_SIGNING_KEY. The in-app updater trusts only the signed
-# manifest and refuses to install when it is missing or invalid.
+# Linux x64. Developer ID signing, macOS notarization and Windows Authenticode
+# signing run only when the repository secrets are configured; without them the
+# packages stay unsigned, as before. Every archive ships with a .sha256 file,
+# and the release adds a `checksums.txt` manifest signed with
+# UPDATE_SIGNING_KEY. The in-app updater trusts only the signed manifest and
+# refuses to install when it is missing or invalid.
 # A v* tag publishes or updates a GitHub Release from the tag that already
 # exists: the workflow never creates tags. Manual runs only upload workflow
 # artifacts.
@@ -132,6 +133,37 @@ jobs:
           yarn --cwd standalone-src/web install --frozen-lockfile
           yarn --cwd standalone-src/web build
 
+      - name: Import macOS signing certificate
+        if: matrix.platform == 'darwin'
+        shell: bash
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${MACOS_CERTIFICATE_P12:-}" ]; then
+            echo "MACOS_CERTIFICATE_P12 assente: pacchetto ad-hoc non firmato."
+            exit 0
+          fi
+          pfx="$RUNNER_TEMP/apple-signing.p12"
+          trap 'rm -f "$pfx"' EXIT
+          printf '%s' "$MACOS_CERTIFICATE_P12" | base64 --decode > "$pfx"
+          keychain="$RUNNER_TEMP/build.keychain-db"
+          security create-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$MACOS_KEYCHAIN_PASSWORD" "$keychain"
+          keychains=()
+          while IFS= read -r line; do
+            keychains+=("${line//\"/}")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$keychain" "${keychains[@]}"
+          security import "$pfx" -k "$keychain" \
+            -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: \
+            -k "$MACOS_KEYCHAIN_PASSWORD" "$keychain" >/dev/null
+          echo "Certificato macOS importato nel keychain."
+
       - name: Package
         shell: bash
         working-directory: electron
@@ -148,6 +180,81 @@ jobs:
             --app-version="$VERSION" \
             --api-dir="$GITHUB_WORKSPACE/standalone-api" \
             --web-dir="$GITHUB_WORKSPACE/standalone-src/web/dist"
+
+      - name: Notarize macOS app
+        if: matrix.platform == 'darwin'
+        shell: bash
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_APP_PASSWORD:-}" ] \
+            || [ -z "${APPLE_TEAM_ID:-}" ]; then
+            echo "Secret Apple assenti: notarizzazione saltata."
+            exit 0
+          fi
+          app="dist/InfraOrgIT-darwin-$ARCH/InfraOrgIT.app"
+          ditto -c -k --keepParent "$app" "$RUNNER_TEMP/notarize.zip"
+          xcrun notarytool submit "$RUNNER_TEMP/notarize.zip" \
+            --apple-id "$APPLE_ID" \
+            --«redacted-vault-secret» "$APPLE_APP_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" --wait
+          xcrun stapler staple "$app"
+          spctl --assess --type execute --verbose "$app"
+
+      - name: Sign Windows executables
+        if: matrix.platform == 'win32'
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_PFX: ${{ secrets.WINDOWS_CERTIFICATE_PFX }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if ([string]::IsNullOrEmpty($env:WINDOWS_CERTIFICATE_PFX)) {
+            Write-Output "WINDOWS_CERTIFICATE_PFX assente: pacchetto non firmato."
+            exit 0
+          }
+          $signtool = (Get-Command signtool.exe -ErrorAction SilentlyContinue).Source
+          if (-not $signtool) {
+            $signtool = Get-ChildItem `
+              "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" `
+              -ErrorAction SilentlyContinue |
+              Sort-Object FullName -Descending |
+              Select-Object -First 1 -ExpandProperty FullName
+          }
+          if (-not $signtool) {
+            throw "signtool.exe non trovato sul runner Windows."
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "windows-signing.pfx"
+          try {
+            [IO.File]::WriteAllBytes(
+              $pfx,
+              [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE_PFX)
+            )
+            $folder = "dist/InfraOrgIT-win32-$env:ARCH"
+            $exes = Get-ChildItem -Path $folder -Recurse -Filter *.exe
+            if (-not $exes) { throw "Nessun eseguibile in $folder" }
+            foreach ($exe in $exes) {
+              & $signtool sign /fd SHA256 /f $pfx `
+                /p $env:WINDOWS_CERTIFICATE_PASSWORD `
+                /tr "http://timestamp.digicert.com" /td SHA256 `
+                /d "InfraOrgIT" $exe.FullName
+              if ($LASTEXITCODE -ne 0) {
+                throw "signtool sign fallito per $($exe.FullName)"
+              }
+              & $signtool verify /pa /v $exe.FullName
+              if ($LASTEXITCODE -ne 0) {
+                throw "signtool verify fallito per $($exe.FullName)"
+              }
+            }
+          }
+          finally {
+            Remove-Item -Force -ErrorAction SilentlyContinue $pfx
+          }
+          Write-Output "Eseguibili Windows firmati e verificati."
 
       - name: Create archive
         shell: bash
