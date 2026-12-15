@@ -2360,13 +2360,16 @@ function openModal({ eyebrow, title, body, footer, extra }) {
   els.modalBody.replaceChildren();
   if (body) els.modalBody.append(body);
   if (extra) els.modalBody.append(extra);
+  els.modalBody.scrollTop = 0;
   els.modalFooter.replaceChildren();
   footer?.(els.modalFooter);
   els.modal.hidden = false;
   updateStage();
   requestAnimationFrame(() => {
-    const focusable = els.modal.querySelector("input:not([readonly]), button.primary");
-    focusable?.focus();
+    const focusable = els.modal.querySelector(
+      'input:not([readonly]):not([type="checkbox"]), button.primary:not([data-language])',
+    );
+    (focusable || els.modalDialog).focus({ preventScroll: true });
   });
 }
 
