@@ -1555,6 +1555,10 @@ body[data-drawer="open"] .drawer {
   box-shadow: var(--shadow);
 }
 
+.modal:focus {
+  outline: none;
+}
+
 .modal-header {
   display: flex;
   align-items: flex-start;
