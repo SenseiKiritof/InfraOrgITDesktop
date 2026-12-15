@@ -1833,8 +1833,31 @@ async function openCredentials(instance) {
     eyebrow: "Credenziali",
     title: instance.name,
     body,
-    footer: (footer) =>
-      footer.append(button("Chiudi", "secondary", () => closeModal())),
+    footer: (footer) => {
+      footer.append(
+        button("Cancella credenziali locali", "secondary", async () => {
+          if (
+            !window.confirm(
+              "Cancellare tutte le credenziali locali di questa istanza?",
+            )
+          )
+            return;
+          try {
+            const result = await api.clearCredentials(instance.url);
+            toast(
+              result?.cleared > 0
+                ? `Credenziali locali rimosse (${result.cleared}).`
+                : "Nessuna credenziale locale.",
+              "success",
+            );
+            await render();
+          } catch (error) {
+            toast(error.message || "Cancellazione non riuscita.", "error");
+          }
+        }),
+      );
+      footer.append(button("Chiudi", "secondary", () => closeModal()));
+    },
   });
 
   const render = async () => {
@@ -1845,6 +1868,12 @@ async function openCredentials(instance) {
       status.textContent = data.offline
         ? "Istanza non raggiungibile: solo credenziali locali."
         : "";
+      if (data.changedCount > 0) {
+        toast(
+          `La versione di ${data.changedCount} credenziali è cambiata: scaricale di nuovo.`,
+          "info",
+        );
+      }
       if (!data.items.length) {
         list.append(el("p", "auth-copy", "Nessuna credenziale disponibile."));
         return;
@@ -1866,13 +1895,15 @@ async function openCredentials(instance) {
           el(
             "div",
             "field-hint",
-            item.cached
-              ? item.allowOffline
-                ? "Salvata offline."
-                : "Solo in memoria."
-              : item.allowOffline
-                ? "Consenti offline."
-                : "Solo online.",
+            item.versionChanged
+              ? "Versione cambiata: scaricala di nuovo."
+              : item.cached
+                ? item.allowOffline
+                  ? "Salvata offline."
+                  : "Solo in memoria."
+                : item.allowOffline
+                  ? "Consenti offline."
+                  : "Solo online.",
           ),
         );
         row.append(info);

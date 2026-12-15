@@ -65,6 +65,7 @@ contextBridge.exposeInMainWorld("desktopManager", {
     invoke("manager:download-credential", url, id),
   forgetCredential: (url, id) =>
     invoke("manager:forget-credential", url, id),
+  clearCredentials: (url) => invoke("manager:clear-credentials", url),
 
   updatesState: () => invoke("updates:state"),
   checkUpdates: () => invoke("updates:check"),
