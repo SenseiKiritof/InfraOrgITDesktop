@@ -3958,13 +3958,18 @@ async function runTest() {
       const visible = !modal.hidden;
       const title = document.querySelector("#modal-title").textContent;
       const body = document.querySelector("#modal-body").textContent;
+      const bodyEl = document.querySelector("#modal-body");
       const rect = modal.getBoundingClientRect();
       const style = getComputedStyle(modal);
       return {visible, title, body, rect: {width: rect.width, height: rect.height},
         display: style.display, zIndex: style.zIndex,
+        scrollTop: bodyEl.scrollTop,
+        activeLanguage: Boolean(document.activeElement?.closest?.(".language-options")),
         drawer: document.body.dataset.drawer};
     })()`);
     check(settingsModal.visible === true, "settings modal opens");
+    check(settingsModal.scrollTop === 0, "settings modal opens at the top", String(settingsModal.scrollTop));
+    check(settingsModal.activeLanguage === false, "settings modal does not focus the language picker");
     check(settingsModal.title === "Updates", "settings modal title", settingsModal.title);
     check(settingsModal.body.includes("Installed version"), "settings modal shows the version");
     check(settingsModal.body.includes("Download folder"), "settings modal shows the download folder");
