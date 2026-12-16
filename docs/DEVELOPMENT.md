@@ -183,7 +183,17 @@ workflow.
 3. `npm ci --prefix electron`, then `node scripts/package.js` from `electron/`
    with the matrix platform/architecture, output to the repository `dist`,
    `--app-version`, the bundle id, the platform icon and the same ignores as
-   the package scripts.
+   the package scripts. When the signing secrets are configured:
+   - macOS imports `MACOS_CERTIFICATE_P12` (base64 `.p12`) into a temporary
+     keychain using `MACOS_CERTIFICATE_PASSWORD` and `MACOS_KEYCHAIN_PASSWORD`;
+     `sign-mac.js` then signs with the Developer ID identity; with `APPLE_ID`,
+     `APPLE_APP_PASSWORD` and `APPLE_TEAM_ID` the job runs
+     `xcrun notarytool submit --wait`, staples the ticket and runs `spctl`.
+   - Windows decodes `WINDOWS_CERTIFICATE_PFX` (base64 `.pfx`) and signs and
+     verifies every `.exe` in the package with `signtool` using
+     `WINDOWS_CERTIFICATE_PASSWORD`.
+   Without the secrets the steps log a skip and the packages stay ad-hoc /
+   unsigned.
 4. The archive is built with these names and roots:
 
    | Target | Runner | Archive | Root |
@@ -206,8 +216,9 @@ workflow.
    the GitHub Release with `softprops/action-gh-release@v2`, including the
    manifest and its signature. It is the only job with `contents: write`.
 
-Packages are unsigned. Developer ID signing, macOS notarization and Windows
-Authenticode signing are follow-ups. The app checks the latest GitHub release,
+Packages are signed, notarized and Authenticode-signed only when the related
+repository secrets are configured; otherwise they stay unsigned. The app
+checks the latest GitHub release,
 verifies the signed `checksums.txt` with the embedded public key and only then
 trusts the archive hash; a missing or invalid signature blocks the automatic
 install, while the release page stays available for a manual install. The
