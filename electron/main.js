@@ -32,6 +32,11 @@ const {
 const { OfflineCache } = require("./shell/offline-cache");
 const { Outbox } = require("./shell/outbox");
 const { SettingsStore, THEMES } = require("./shell/settings");
+const {
+  PAGE_UNRESPONSIVE,
+  safeUrl,
+  isAbortError,
+} = require("./shell/view-recovery");
 const { runLocalCheck } = require("./local-checks");
 const {
   TunnelManager,
@@ -2059,6 +2064,107 @@ function hideAttachedView() {
   }
 }
 
+function logShell(instanceUrl, message) {
+  try {
+    const directory = path.join(app.getPath("userData"), "logs");
+    fs.mkdirSync(directory, { recursive: true });
+    const file = path.join(directory, "shell.log");
+    try {
+      if (fs.statSync(file).size > 2 * 1024 * 1024)
+        fs.renameSync(file, `${file}.1`);
+    } catch {
+      // first write
+    }
+    fs.appendFileSync(
+      file,
+      `${new Date().toISOString()} ${safeUrl(instanceUrl)} ${message}\n`,
+    );
+  } catch {
+    // diagnostics must never break the shell
+  }
+}
+
+function recoverBlankView(instance, record) {
+  if (!record || record.recovering) return;
+  const attempts = record.recoveryAttempts || 0;
+  if (attempts >= 2) {
+    record.loading = false;
+    record.lastError = "La pagina non si carica.";
+    runtimeFor(instance.url).loading = false;
+    sendState();
+    return;
+  }
+  record.recoveryAttempts = attempts + 1;
+  record.recovering = true;
+  const timer = setTimeout(() => {
+    record.recovering = false;
+    if (recordFor(instance.url) !== record) return;
+    if (record.view.webContents.isDestroyed()) return;
+    const current = record.view.webContents.getURL();
+    if (current && current !== "about:blank") return;
+    logShell(instance.url, `recover attempt ${record.recoveryAttempts}`);
+    record.loading = true;
+    record.lastError = null;
+    runtimeFor(instance.url).loading = true;
+    sendState();
+    record.view.webContents
+      .loadURL(record.pendingUrl || instance.url)
+      .catch((error) => {
+        if (recordFor(instance.url) !== record) return;
+        record.loading = false;
+        runtimeFor(instance.url).loading = false;
+        if (isAbortError(error)) return;
+        record.lastError = error.message;
+        logShell(instance.url, `recover failed ${error.message}`);
+        sendState();
+      });
+  }, 400);
+  timer.unref?.();
+}
+
+function scheduleBlankCheck(instance, record) {
+  clearTimeout(record.blankTimer);
+  record.blankTimer = setTimeout(async () => {
+    record.blankTimer = null;
+    if (recordFor(instance.url) !== record) return;
+    const webContents = record.view.webContents;
+    if (webContents.isDestroyed() || record.loading || record.lastError) return;
+    const current = webContents.getURL();
+    if (!current || current === "about:blank") {
+      recoverBlankView(instance, record);
+      return;
+    }
+    if (current.startsWith("data:")) return;
+    try {
+      const blank = await webContents.executeJavaScript(
+        "(() => { const b = document.body; if (!b) return true;" +
+          " if ((b.innerText || '').trim()) return false;" +
+          " return b.querySelectorAll('img,svg,canvas,video,iframe,input,button,a').length === 0; })()",
+      );
+      if (recordFor(instance.url) !== record) return;
+      if (!blank) {
+        record.recoveryAttempts = 0;
+        record.blankReloads = 0;
+        return;
+      }
+      logShell(instance.url, "blank page detected");
+      if ((record.blankReloads || 0) < 1) {
+        record.blankReloads = (record.blankReloads || 0) + 1;
+        record.loading = true;
+        runtimeFor(instance.url).loading = true;
+        sendState();
+        webContents.reload();
+        return;
+      }
+      record.lastError = "La pagina è vuota. Riprova.";
+      sendState();
+    } catch {
+      // navigation raced with the check
+    }
+  }, 2500);
+  record.blankTimer.unref?.();
+}
+
 function createInstanceView(instance) {
   const existing = recordFor(instance.url);
   if (existing) return existing;
@@ -2108,6 +2214,7 @@ function createInstanceView(instance) {
   });
   view.webContents.on("did-start-loading", () => {
     record.loading = true;
+    record.httpStatus = 0;
     record.lastError = null;
     runtimeFor(instance.url).loading = true;
     sendState();
@@ -2122,24 +2229,76 @@ function createInstanceView(instance) {
     runtimeFor(instance.url).loading = false;
     sendState();
   });
-  view.webContents.on("did-fail-load", (_event, code, description, url) => {
-    if (code === -3) return;
-    record.loading = false;
-    record.lastError = `${description} (${code})`;
-    runtimeFor(instance.url).loading = false;
-    console.error("window load failed", instance.name, code, description, url);
-    sendState();
+  view.webContents.on("did-navigate", (_event, url, httpResponseCode) => {
+    record.httpStatus = httpResponseCode;
+    if (httpResponseCode >= 400) {
+      record.loading = false;
+      runtimeFor(instance.url).loading = false;
+      record.lastError = `HTTP ${httpResponseCode}`;
+      logShell(instance.url, `navigation HTTP ${httpResponseCode} ${safeUrl(url)}`);
+      sendState();
+    }
   });
+  view.webContents.on(
+    "did-fail-load",
+    (_event, code, description, failedUrl, isMainFrame) => {
+      if (!isMainFrame) return;
+      record.loading = false;
+      runtimeFor(instance.url).loading = false;
+      if (code === -3) {
+        // A newer navigation replaced this one: never leave the view on a
+        // blank document when nothing else is loading.
+        if (
+          !record.view.webContents.isDestroyed() &&
+          !record.view.webContents.isLoading()
+        ) {
+          const current = record.view.webContents.getURL();
+          if (!current || current === "about:blank")
+            recoverBlankView(instance, record);
+        }
+        sendState();
+        return;
+      }
+      record.lastError = `${description} (${code})`;
+      logShell(
+        instance.url,
+        `load failed ${code} ${description} ${safeUrl(failedUrl)}`,
+      );
+      console.error("window load failed", instance.name, code, description, failedUrl);
+      sendState();
+    },
+  );
   view.webContents.on("did-finish-load", () => {
     record.loaded = true;
     record.loading = false;
-    record.lastError = null;
+    record.lastError =
+      (record.httpStatus || 0) >= 400 ? `HTTP ${record.httpStatus}` : null;
     runtimeFor(instance.url).loading = false;
     const current = view.webContents.getURL();
     if (sameOrigin(current, instance.url)) {
       void refreshInstanceData(instanceStore.get(instance.url) || instance);
+      scheduleBlankCheck(instance, record);
     }
     sendState();
+  });
+  view.webContents.on("render-process-gone", (_event, details) => {
+    record.loading = false;
+    record.loaded = false;
+    record.lastError = `Processo della pagina terminato (${details.reason})`;
+    runtimeFor(instance.url).loading = false;
+    logShell(instance.url, `renderer gone ${details.reason}`);
+    sendState();
+  });
+  view.webContents.on("unresponsive", () => {
+    record.lastError = PAGE_UNRESPONSIVE;
+    logShell(instance.url, "unresponsive");
+    sendState();
+  });
+  view.webContents.on("responsive", () => {
+    if (record.lastError === PAGE_UNRESPONSIVE) {
+      record.lastError = null;
+      sendState();
+    }
   });
   view.webContents.on("page-title-updated", (_event, title) => {
     if (mainWindow && !mainWindow.isDestroyed() && instance.url === activeUrl)
@@ -2182,73 +2341,93 @@ function prepareInstance(instance) {
   sendState();
 
   void (async () => {
-    let mode = "none";
     try {
-      mode = await Promise.race([
-        desktopAuth.restore(instance, sessionFetch(record.session), record.session.cookies),
-        new Promise((resolve) =>
-          setTimeout(() => resolve({ mode: "timeout" }), 9000),
-        ),
-      ]);
-    } catch {
-      mode = { mode: "error" };
-    }
-    data.loading = false;
-    record.loading = false;
-    sendState();
-    // Online this refreshes the cache; offline it loads the last inventory so
-    // the drawer and local tunnels keep working.
-    void loadTargets(instance);
-    void loadConnectionPolicy(instance);
-    if (authSnapshot(instance.url).tunnelAccess)
-      void ensureDevice(instance.url).catch((error) =>
-        console.warn("device enrollment failed", instance.url, error.message),
-      );
-    if (record.view.webContents.isDestroyed()) return;
-    // A revoked refresh token must not leave the old BFF cookie usable:
-    // clear the partition cookies so the SPA goes through Keycloak again.
-    if (mode.mode === "expired" || mode.mode === "revoked")
-      await clearInstanceCookies(instance);
-
-    const plan = planDeviceLogin({
-      mode: mode.mode,
-      loginMode: LOGIN_MODE,
-      saved: authSnapshot(instance.url).saved,
-      attempted: deviceLoginAttempted.has(instance.url),
-    });
-    if (plan) deviceLoginAttempted.add(instance.url);
-    if (plan === "inline") {
-      // No web session: the browser confirmation replaces the Keycloak page.
-      await record.view.webContents
-        .loadURL(LOGIN_PLACEHOLDER)
-        .catch(() => {});
-      await desktopAuth.login(
-        instance,
-        sessionFetch(record.session),
-        record.session.cookies,
-      );
-    } else if (plan === "background") {
-      // A valid web session has no offline token yet: upgrade it without
-      // blocking the tab. A failure keeps the web session usable.
-      void desktopAuth.login(
-        instance,
-        sessionFetch(record.session),
-        record.session.cookies,
-      );
-    }
-
-    const target = record.pendingUrl || instance.url;
-    record.pendingUrl = null;
-    if (record.view.webContents.isDestroyed()) return;
-    record.view.webContents.loadURL(target).catch((error) => {
-      record.lastError = error.message;
+      let mode = "none";
+      try {
+        mode = await Promise.race([
+          desktopAuth.restore(instance, sessionFetch(record.session), record.session.cookies),
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ mode: "timeout" }), 9000);
+          }),
+        ]);
+      } catch {
+        mode = { mode: "error" };
+      }
+      data.loading = false;
+      record.loading = false;
       sendState();
-    });
-    if (mode.mode === "silent") {
-      // The BFF cookie is in the partition; the SPA loads without Keycloak.
-      console.log("desktop auth silent", instance.url);
-    } else if (mode.mode === "fallback" || mode.mode === "error") {
-      console.log("desktop auth fallback", instance.url);
+      // Online this refreshes the cache; offline it loads the last inventory so
+      // the drawer and local tunnels keep working.
+      void loadTargets(instance);
+      void loadConnectionPolicy(instance);
+      if (authSnapshot(instance.url).tunnelAccess)
+        void ensureDevice(instance.url).catch((error) =>
+          console.warn("device enrollment failed", instance.url, error.message),
+        );
+      if (record.view.webContents.isDestroyed()) return;
+      // A revoked refresh token must not leave the old BFF cookie usable:
+      // clear the partition cookies so the SPA goes through Keycloak again.
+      if (mode.mode === "expired" || mode.mode === "revoked")
+        await clearInstanceCookies(instance);
+
+      const plan = planDeviceLogin({
+        mode: mode.mode,
+        loginMode: LOGIN_MODE,
+        saved: authSnapshot(instance.url).saved,
+        attempted: deviceLoginAttempted.has(instance.url),
+      });
+      if (plan) deviceLoginAttempted.add(instance.url);
+      if (plan === "inline") {
+        // No web session: the browser confirmation replaces the Keycloak page.
+        await record.view.webContents
+          .loadURL(LOGIN_PLACEHOLDER)
+          .catch(() => {});
+        await desktopAuth.login(
+          instance,
+          sessionFetch(record.session),
+          record.session.cookies,
+        );
+      } else if (plan === "background") {
+        // A valid web session has no offline token yet: upgrade it without
+        // blocking the tab. A failure keeps the web session usable.
+        void desktopAuth.login(
+          instance,
+          sessionFetch(record.session),
+          record.session.cookies,
+        );
+      }
+
+      const target = record.pendingUrl || instance.url;
+      record.pendingUrl = null;
+      if (record.view.webContents.isDestroyed()) return;
+      data.loading = true;
+      record.loading = true;
+      record.recoveryAttempts = 0;
+      sendState();
+      record.view.webContents.loadURL(target).catch((error) => {
+        if (recordFor(instance.url) !== record) return;
+        data.loading = false;
+        record.loading = false;
+        if (isAbortError(error)) {
+          sendState();
+          return;
+        }
+        record.lastError = error.message;
+        logShell(instance.url, `load failed ${error.message}`);
+        sendState();
+      });
+      if (mode.mode === "silent") {
+        // The BFF cookie is in the partition; the SPA loads without Keycloak.
+        console.log("desktop auth silent", instance.url);
+      } else if (mode.mode === "fallback" || mode.mode === "error") {
+        console.log("desktop auth fallback", instance.url);
+      }
+    } catch (error) {
+      data.loading = false;
+      record.loading = false;
+      record.lastError = error?.message || "Accesso all'istanza non riuscito.";
+      logShell(instance.url, `prepare failed ${record.lastError}`);
+      sendState();
     }
   })();
 }
@@ -2286,6 +2465,7 @@ function activateTab(url) {
 function closeTab(url) {
   const record = recordFor(url);
   if (!record) return;
+  clearTimeout(record.blankTimer);
   closeRemoteConsolesForUrl(url);
   if (activeUrl === url) showLanding();
   try {
@@ -2508,14 +2688,26 @@ function registerIpc() {
   handle("manager:reload", (url) => {
     const target = url || activeUrl;
     if (!target) return publicState();
+    const instance = instanceStore.get(target);
+    if (!instance) return publicState();
     const record = recordFor(target);
-    if (record) {
-      record.loading = true;
-      record.lastError = null;
-      runtimeFor(target).loading = true;
-      sendState();
-      record.view.webContents.reload();
+    if (!record || record.view.webContents.isDestroyed()) {
+      if (record) {
+        clearTimeout(record.blankTimer);
+        windows.delete(target);
+        tabOrder = tabOrder.filter((item) => item !== target);
+        if (attachedUrl === target) attachedUrl = null;
+      }
+      openTab(target, { activate: true });
+      return publicState();
     }
+    record.loading = true;
+    record.lastError = null;
+    record.recoveryAttempts = 0;
+    record.blankReloads = 0;
+    runtimeFor(target).loading = true;
+    sendState();
+    record.view.webContents.reload();
     return publicState();
   });
   handle("manager:refresh", async (url) => {
@@ -2625,12 +2817,12 @@ function registerIpc() {
   handle("manager:open-tunnels-page", async (url) => {
     const instance = instanceStore.get(url);
     if (!instance) throw new Error("Istanza non trovata.");
+    const target = `${instance.url}/tunnels`;
+    const existing = recordFor(url);
     openTab(url, { activate: true });
     const record = recordFor(url);
-    const target = `${instance.url}/tunnels`;
-    if (!record.prepared) {
+    if (!existing?.prepared || !record.loaded) {
       record.pendingUrl = target;
-      prepareInstance(instance);
       return publicState();
     }
     await record.view.webContents.loadURL(target);
@@ -2641,12 +2833,12 @@ function registerIpc() {
     if (!instance) throw new Error("Istanza non trovata.");
     const id = Number(serverId);
     if (!Number.isInteger(id) || id <= 0) throw new Error("Server non valido.");
+    const target = `${instance.url}/servers/${id}`;
+    const existing = recordFor(url);
     openTab(url, { activate: true });
     const record = recordFor(url);
-    const target = `${instance.url}/servers/${id}`;
-    if (!record.prepared) {
+    if (!existing?.prepared || !record.loaded) {
       record.pendingUrl = target;
-      prepareInstance(instance);
       return publicState();
     }
     await record.view.webContents.loadURL(target);

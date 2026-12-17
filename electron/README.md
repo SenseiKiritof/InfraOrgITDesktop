@@ -147,6 +147,17 @@ central `/tunnels` page.
 
 ![Existing Web /tunnels panel with the desktop tunnel section](../docs/screenshots/electron-web-tunnels.png)
 
+### Instance view recovery
+
+A tab is never left on an empty page: an aborted navigation or a blank document
+reloads once; a blank page after the retry, an HTTP error (`>= 400`), a crashed
+renderer, an unresponsive page or a failed prepare show the instance stage with
+the error and the “Riprova” action. Retry reloads the view and recreates it if
+the web contents were destroyed. Failures and recoveries are appended to
+`<userData>/logs/shell.log` (rotated at 2 MB). While a modal or the command
+palette is open the native instance view is detached so the dialog stays
+visible.
+
 ## Run
 
 Requirements: Node 24+, npm, the local full stack (`make full` from
