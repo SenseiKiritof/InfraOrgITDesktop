@@ -74,6 +74,9 @@ The screenshots use fictitious demo instances, servers and tunnels.
   no desktop theme button: the Web app's toggle is the only control and cycles
   light, dark and system (the system icon follows the OS); its `theme.changed`
   message updates the shell immediately.
+- **Tabs.** The top bar keeps one tab per open instance; `Cmd+W` on macOS and
+  `Ctrl+W` on Windows/Linux closes the active tab and does nothing on the
+  landing; `Cmd+Shift+W` / `Ctrl+Shift+W` closes the window.
 - **Command palette.** `Cmd+K` on macOS and `Ctrl+K` on Windows/Linux, also in
   an instance tab. It opens instances, creates an instance, toggles the tunnel
   drawer, reloads the active tab and opens tunnel URLs.
