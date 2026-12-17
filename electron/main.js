@@ -2318,6 +2318,9 @@ function createInstanceView(instance) {
     } else if (key === "t" && input.shift) {
       event.preventDefault();
       sendCommand("toggle-drawer");
+    } else if (key === "w" && !input.shift && !input.alt) {
+      event.preventDefault();
+      closeActiveTab();
     }
   });
   return record;
@@ -2477,6 +2480,11 @@ function closeTab(url) {
   tabOrder = tabOrder.filter((item) => item !== url);
   if (attachedUrl === url) attachedUrl = null;
   sendState();
+}
+
+/** CmdOrCtrl+W closes the active instance tab and never the app window. */
+function closeActiveTab() {
+  if (activeUrl) closeTab(activeUrl);
 }
 
 function removeInstance(url) {
@@ -3379,7 +3387,18 @@ function buildMenu() {
           click: () => sendCommand("open-connection"),
         },
         { type: "separator" },
-        { role: "close" },
+        {
+          label: "Chiudi scheda",
+          accelerator: "CmdOrCtrl+W",
+          click: () => closeActiveTab(),
+        },
+        {
+          label: "Chiudi finestra",
+          accelerator: "CmdOrCtrl+Shift+W",
+          click: () => {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.close();
+          },
+        },
       ],
     },
     { role: "editMenu" },

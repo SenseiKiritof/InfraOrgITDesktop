@@ -2496,6 +2496,16 @@ document.addEventListener("keydown", (event) => {
     openConnectionPicker();
     return;
   }
+  if (
+    modifier &&
+    event.key.toLowerCase() === "w" &&
+    !event.shiftKey &&
+    !event.altKey
+  ) {
+    event.preventDefault();
+    if (state.activeUrl) void api.closeTab(state.activeUrl);
+    return;
+  }
   if (event.key === "Escape") {
     if (!els.palette.hidden) closePalette();
     else if (!els.modal.hidden) closeModal();
