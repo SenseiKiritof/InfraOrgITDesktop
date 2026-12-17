@@ -232,6 +232,7 @@ function render() {
   renderDrawer();
   renderChrome();
   renderUpdate();
+  lastBounds = "";
   scheduleBounds();
   if (palette.open) renderPaletteItems();
 }
@@ -2395,6 +2396,8 @@ function openModal({ eyebrow, title, body, footer, extra }) {
   els.modalFooter.replaceChildren();
   footer?.(els.modalFooter);
   els.modal.hidden = false;
+  lastBounds = "";
+  sendBounds();
   updateStage();
   requestAnimationFrame(() => {
     const focusable = els.modal.querySelector(
