@@ -12,11 +12,11 @@ The screenshots use fictitious demo instances, servers and tunnels.
 ## Features
 
 - **Landing manager.** Instance cards show name, URL, environment, last use,
-  server count and active tunnel count. **Nuova istanza**, **Apri**,
-  **Gestisci** and **Rimuovi** are in the card; **Istanze** returns home from
+  server count and active tunnel count. **New instance**, **Open**,
+  **Manage** and **Remove** are in the card; **Instances** returns home from
   any tab.
 - **Instance tabs.** `+` creates a tab, switching tabs reuses the same main
-  window, and **Apri all’avvio** reopens selected tabs on launch. The landing
+  window, and **Open at startup** reopens selected tabs on launch. The landing
   screen remains the manager home.
 - **Persistent sessions.** Each instance URL maps to
   `persist:instance-<hash>`; cookies never cross instances. A tab is a
@@ -80,10 +80,10 @@ The screenshots use fictitious demo instances, servers and tunnels.
 - **Command palette.** `Cmd+K` on macOS and `Ctrl+K` on Windows/Linux, also in
   an instance tab. It opens instances, creates an instance, toggles the tunnel
   drawer, reloads the active tab and opens tunnel URLs.
-- **Local instance.** **Nuova istanza → Locale (solo questo computer)** adds a
+- **Local instance.** **New instance → Local (this computer only)** adds a
   self-contained API on loopback with SQLite under `userData/standalone` and
   signs in the local SystemAdmin without Keycloak; new instances start on the
-  next launch. **Impostazioni → Istanze locali** lists and removes them. The
+  next launch. **Settings → Local instances** lists and removes them. The
   sidecar is restarted once after an unexpected exit; the packaged app ships
   `Resources/standalone` and `Resources/web`.
 
@@ -103,7 +103,7 @@ The screenshots use fictitious demo instances, servers and tunnels.
   management window. Generated API results and SFTP downloads use a native save
   dialog defaulting to the same folder. The Web file browser shows byte progress
   for direct SFTP downloads and uploads; larger uploads use the API path with
-  the same percentage. **Impostazioni → Cartella download** changes the folder
+  the same percentage. **Settings → Download folder** changes the folder
   or restores the default. Dragging a remote file out of the SFTP panel uses
   Chromium's `DownloadURL`, which saves it through the same native download
   path.

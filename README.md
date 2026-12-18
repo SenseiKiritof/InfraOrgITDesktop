@@ -24,7 +24,7 @@ The screenshots use fictitious demo instances, servers and tunnels.
   partition. Cookies, the BFF login and storage never cross instances.
 - **Tunnel drawer.** Rows are grouped by instance and server and show the local
   port. A search filters instances, servers and tunnels, and every instance and
-  server group collapses or expands independently. **Nuovo tunnel** searches by machine, IP,
+  server group collapses or expands independently. **New tunnel** searches by machine, IP,
   environment, application and service, keeping the environment groups. Start,
   stop, error and a 30-second heartbeat are projected to the central `/tunnels`
   page.
@@ -47,15 +47,15 @@ The screenshots use fictitious demo instances, servers and tunnels.
   Cached data and unsynced events are removed on logout or instance removal;
   offline credential copies exist only when `AllowOffline` is enabled.
 - **Updates.** The shell checks the latest GitHub release on startup and every
-  six hours; the top bar shows **Aggiorna <version>** and **Impostazioni →
-  Aggiornamenti** checks, downloads, verifies and installs the package.
+  six hours; the top bar shows **Update <version>** and **Settings →
+  Updates** checks, downloads, verifies and installs the package.
 - **Download folder and progress.** Native downloads, generated files and SFTP
-  saves use the folder chosen in **Impostazioni → Cartella download** (user's
+  saves use the folder chosen in **Settings → Download folder** (user's
   Downloads by default). The manager and the Web file browser show bytes and
   percentage for downloads and uploads.
-- **Local instances (standalone).** **Nuova istanza** on the home screen
-  offers **Locale (solo questo computer)** next to the remote URL form, and
-  **Impostazioni → Istanze locali** lists and removes them. Each instance is a
+- **Local instances (standalone).** **New instance** on the home screen
+  offers **Local (this computer only)** next to the remote URL form, and
+  **Settings → Local instances** lists and removes them. Each instance is a
   self-contained API with its own SQLite database, backups and credential key
   under `userData/standalone`, served on loopback and signed in without
   Keycloak or Docker. A second launch focuses the existing window instead of
@@ -63,8 +63,8 @@ The screenshots use fictitious demo instances, servers and tunnels.
   open-at-startup choice is preserved when the local instance is re-created,
   and new local instances default to not opening automatically. The packaged
   app includes the API and Web resources. If the OS
-  keychain is unavailable the local instances refuse to start until **Consenti
-  chiave credenziali in file non protetto** is enabled in the same panel.
+  keychain is unavailable the local instances refuse to start until **Allow
+  unprotected credential key file (0600)** is enabled in the same panel.
 
   ![New instance dialog with the Local instance type selected](docs/screenshots/electron-local-instance.png)
 
@@ -96,7 +96,7 @@ through the first jump host.
 
 | Shortcut | Action |
 |---|---|
-| ⌘N / Ctrl+N | Open the connection picker: a configured instance or **Nuova connessione** |
+| ⌘N / Ctrl+N | Open the connection picker: a configured instance or **New connection** |
 | ⌘T / Ctrl+T | Open or close the tunnel drawer |
 | ⌘K / Ctrl+K | Command palette |
 | ⌘0 / Ctrl+0 | Back to the instances landing |
@@ -104,7 +104,7 @@ through the first jump host.
 ## Connection mode
 
 `SystemAdmin` sets one mode per installation in the Web app at
-**Impostazioni** (`/settings`). The default is **Auto**.
+**Settings** (`/settings`). The default is **Auto**.
 
 | Mode | What the desktop does | Limits |
 |---|---|---|
@@ -159,9 +159,9 @@ For tests, packaging and the security boundaries, see
 
 ## First start
 
-1. Press **Nuova istanza**, enter a name and the HTTPS URL of the installation,
+1. Press **New instance**, enter a name and the HTTPS URL of the installation,
    and choose whether it opens at startup.
-2. Press **Apri**. Each instance gets its own tab and persistent Chromium
+2. Press **Open**. Each instance gets its own tab and persistent Chromium
    session.
 3. Sign in from the instance tab. The tunnel drawer reuses that session; no
    second Keycloak prompt is needed. Use the device flow or a personal token
@@ -169,7 +169,7 @@ For tests, packaging and the security boundaries, see
 4. Open **Credentials**, download the server credential; the desktop enrolls its
    device key automatically. Enable `AllowOffline` in the credential if the copy
    must survive a restart or work without the instance.
-5. Open **Tunnel**, expand **Nuovo tunnel**, search for a server, deployment or
+5. Open **Tunnel**, expand **New tunnel**, search for a server, deployment or
    service, set the local port and press **Avvia**.
 6. Change the theme from the Web app. The desktop shell follows it.
 
@@ -235,8 +235,8 @@ the main process, gives the helpers a moment to exit, extracts to
 ## Updates
 
 The shell queries `releases/latest` on startup and every six hours; the same
-check is available in **Impostazioni → Aggiornamenti**. When the release is
-newer, the top bar shows **Aggiorna <version>** and the card offers
+check is available in **Settings → Updates**. When the release is
+newer, the top bar shows **Update <version>** and the card offers
 **Installa e riavvia**.
 
 Install runs only in a packaged app. It downloads the archive for the current
