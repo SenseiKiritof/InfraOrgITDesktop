@@ -12,11 +12,11 @@ The screenshots use fictitious demo instances, servers and tunnels.
 ## Features
 
 - **Landing manager.** Instance cards show name, URL, environment, last use,
-  server count and active tunnel count. **Nuova istanza**, **Apri**,
-  **Gestisci** and **Rimuovi** are in the card; **Istanze** returns home from
+  server count and active tunnel count. **New instance**, **Open**,
+  **Manage** and **Remove** are in the card; **Instances** returns home from
   any tab.
 - **Instance tabs.** `+` creates a tab, switching tabs reuses the same main
-  window, and **Apri all’avvio** reopens selected tabs on launch. The landing
+  window, and **Open at startup** reopens selected tabs on launch. The landing
   screen remains the manager home.
 - **Persistent sessions.** Each instance URL maps to
   `persist:instance-<hash>`; cookies never cross instances. A tab is a
@@ -80,11 +80,15 @@ The screenshots use fictitious demo instances, servers and tunnels.
 - **Command palette.** `Cmd+K` on macOS and `Ctrl+K` on Windows/Linux, also in
   an instance tab. It opens instances, creates an instance, toggles the tunnel
   drawer, reloads the active tab and opens tunnel URLs.
-- **Local instance.** **Settings → Local instance** starts the bundled
+- **Local instance.** **New instance → Local (this computer only)** adds a
   self-contained API on loopback with SQLite under `userData/standalone` and
-  signs in the local SystemAdmin without Keycloak. The sidecar is restarted
-  once after an unexpected exit; the packaged app ships
+  signs in the local SystemAdmin without Keycloak; new instances start on the
+  next launch. **Settings → Local instances** lists and removes them. The
+  sidecar is restarted once after an unexpected exit; the packaged app ships
   `Resources/standalone` and `Resources/web`.
+
+  ![New instance dialog with the Local instance type selected](../docs/screenshots/electron-local-instance.png)
+
 - **Credentials.** The manager enrolls an RSA device key, lists downloadable
   server credentials, stores device-encrypted payloads in the `safeStorage`
   vault only with `AllowOffline`, and uses them in memory for console,
@@ -93,13 +97,16 @@ The screenshots use fictitious demo instances, servers and tunnels.
   and counts; the local check form runs TCP/TLS/HTTP checks and uses a
   searchable server autocomplete. Check results and failed tunnel events are
   queued in the encrypted outbox and synchronized when the instance returns.
+- **Updates.** The shell checks the latest GitHub release on startup and every
+  six hours; **Settings → Updates** checks, downloads, verifies `checksums.txt`
+  with `update-public.pem` and the archive SHA-256, then installs the package.
 - **Downloads.** Server attachments use Chromium's native download into the
   configured folder (default: the user's Downloads) with a unique file name;
   progress, bytes and percentage are tracked per instance and shown in the
   management window. Generated API results and SFTP downloads use a native save
   dialog defaulting to the same folder. The Web file browser shows byte progress
   for direct SFTP downloads and uploads; larger uploads use the API path with
-  the same percentage. **Impostazioni → Cartella download** changes the folder
+  the same percentage. **Settings → Download folder** changes the folder
   or restores the default. Dragging a remote file out of the SFTP panel uses
   Chromium's `DownloadURL`, which saves it through the same native download
   path.
@@ -275,8 +282,10 @@ ssh2 credential authentication, the safeStorage store, instance/settings
 persistence and duplicate local-port protection.
 
 `test/unit` runs with `node --test` and needs no display; the shell test starts
-Electron and is what `ci.yml` leaves out. CI runs the unit suite and an unsigned
-package build on Linux, macOS and Windows.
+Electron and is what CI leaves out. `ci.yml` runs the unit suite and an
+unsigned package build on Linux and Windows; `ci-macos.yml` runs the same on
+macOS manually (`workflow_dispatch`), because hosted arm64 runners can be
+unavailable.
 
 ## Package
 
@@ -319,16 +328,20 @@ builds these archives:
 | Windows x64 | `InfraOrgIT-Desktop-<version>-win-x64.zip` | `InfraOrgIT-win32-x64/` |
 | Linux x64 | `InfraOrgIT-Desktop-<version>-linux-x64.tar.gz` | `InfraOrgIT-linux-x64/` |
 
-Every archive is published with a `.sha256` checksum next to it. The packages
-are unsigned: Developer ID signing, macOS notarization and Windows Authenticode
-signing are follow-ups, so the first launch needs the explicit Gatekeeper or
-SmartScreen confirmation described in the root README. The in-app updater
-verifies the published `.sha256` before installing.
+Every archive ships with a `.sha256` file, and the release also publishes
+`checksums.txt` signed with `UPDATE_SIGNING_KEY` (`checksums.txt.sig`). The
+in-app updater verifies the signature against `update-public.pem`, refuses a
+missing or invalid manifest, then checks the archive SHA-256 from the manifest
+before installing. Code signing is applied only when the signing secrets are
+configured: Developer ID, macOS notarization and Windows Authenticode are wired
+in `publish.yml`, and without them the packages remain unsigned and need the
+explicit Gatekeeper/SmartScreen confirmation described in the root README.
 
 ## Structure
 
 ```
 main.js                   app lifecycle, main window, WebContentsView tabs, IPC
+auth/login-policy.js      device-flow vs embedded web login choice
 auth/device-client.js     OAuth device flow + PKCE, injected fetch/delay
 auth/device-identity.js   RSA device key, safeStorage private key, payload decrypt
 auth/session-client.js    /auth/desktop-session and /api/session contract
@@ -337,15 +350,23 @@ auth/desktop-auth.js      BFF/device restore, tunnel access tokens
 shell/instances.js        validation, atomic instances.json, old-list migration
 shell/settings.js         atomic settings.json (theme fallback)
 shell/credential-vault.js device-encrypted credential payloads, AllowOffline
+shell/credential-rotation.js cached credential version reconciliation
 shell/offline-cache.js    encrypted inventory/policy/counts snapshot
 shell/outbox.js           encrypted hash-chained client-event queue
+shell/view-recovery.js    tab error and blank-page recovery policy
+standalone.js             local-instance sidecar lifecycle (bundled API + Web)
+downloads.js              native download naming and progress tracking
+i18n.js                   manager and drawer translations
 local-checks.js           local TCP/TLS/HTTP checks, optional first jump host
 ssh-client.js             ssh2 agent/credential connections, shell, SFTP, exec
 tunnels.js                SSH argument builder, ssh2 local forward, relay, port guard
 tunnel-projection.js      /api/tunnels start/stop/heartbeat projection
+updates.js                GitHub release check, signed manifest verification, installer
+update-public.pem         public key that verifies the update manifest signature
 manager.html/js/css       control-room landing, tabs, drawer, palette, modal
 preload.js                narrow SPA bridge, origin-gated
 manager-preload.js        explicit shell IPC surface
+scripts/                  packaging, macOS signing and icon generation
 test/                     Electron shell test, fake SSH, unit tests
 ```
 
@@ -388,9 +409,12 @@ test/                     Electron shell test, fake SSH, unit tests
 - Tunnel definitions kept as “stopped” rows live in memory only. The OS port
   can still be occupied by another process; the app guards duplicate desktop
   tunnels and lets `ssh ExitOnForwardFailure` report the rest.
-- Release packages are unsigned. Developer ID signing, notarization and a
-  signed installer are follow-ups; the updater verifies the published SHA-256
-  checksum before installing an archive.
+- Release packages are code-signed only when the signing secrets are
+  configured (Developer ID, notarization and Authenticode are wired in
+  `publish.yml`); otherwise macOS Gatekeeper and Windows SmartScreen warn on
+  the first launch. The updater installs only from a signed `checksums.txt`
+  manifest verified with `update-public.pem` and checks the archive SHA-256
+  from that manifest.
 
 ## Packaging path
 
