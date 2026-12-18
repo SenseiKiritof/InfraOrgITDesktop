@@ -237,17 +237,22 @@ newer, the top bar shows **Aggiorna <version>** and the card offers
 **Installa e riavvia**.
 
 Install runs only in a packaged app. It downloads the archive for the current
-platform, verifies the published `<archive>.sha256`, then starts a detached
+platform, the release manifest `checksums.txt` and its signature
+`checksums.txt.sig`, verifies the manifest with the embedded
+`update-public.pem` (a missing manifest or invalid signature blocks the
+install), checks the archive SHA-256 from the manifest, then starts a detached
 helper that waits for the app to exit, extracts to `InfraOrgIT.app.new`, swaps
 it into place and relaunches it (`ditto` on macOS, PowerShell on Windows, `tar`
 on Linux). The helper also sleeps one second after the main PID disappears so
 renderer and GPU helpers can release the old bundle. The platform-specific
 helper is tested on macOS against a temporary bundle.
 
-The packages are signed only when the release secrets are configured; without
-them TLS and the GitHub-published checksum are the integrity controls. Unauthenticated
-GitHub checks are limited to 60 requests per hour, which the six-hour schedule
-stays well below.
+Packages are code-signed only when the release signing secrets are configured;
+without them macOS Gatekeeper and Windows SmartScreen keep warning. The update
+manifest is always signed with `UPDATE_SIGNING_KEY` and the publish workflow
+refuses to publish without it, so a missing or invalid signature blocks the
+in-app install. Unauthenticated GitHub checks are limited to 60 requests per
+hour, which the six-hour schedule stays well below.
 
 ## Learn more
 
