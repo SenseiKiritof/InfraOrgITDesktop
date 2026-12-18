@@ -65,6 +65,9 @@ The screenshots use fictitious demo instances, servers and tunnels.
   app includes the API and Web resources. If the OS
   keychain is unavailable the local instances refuse to start until **Consenti
   chiave credenziali in file non protetto** is enabled in the same panel.
+
+  ![New instance dialog with the Local instance type selected](docs/screenshots/electron-local-instance.png)
+
 - **Clean shutdown.** Quit (⌘Q or equivalent) stops every tunnel, closes relay
   sockets and console shells, then publishes the stopped sessions before the
   process exits.

@@ -86,6 +86,9 @@ The screenshots use fictitious demo instances, servers and tunnels.
   next launch. **Impostazioni → Istanze locali** lists and removes them. The
   sidecar is restarted once after an unexpected exit; the packaged app ships
   `Resources/standalone` and `Resources/web`.
+
+  ![New instance dialog with the Local instance type selected](../docs/screenshots/electron-local-instance.png)
+
 - **Credentials.** The manager enrolls an RSA device key, lists downloadable
   server credentials, stores device-encrypted payloads in the `safeStorage`
   vault only with `AllowOffline`, and uses them in memory for console,
