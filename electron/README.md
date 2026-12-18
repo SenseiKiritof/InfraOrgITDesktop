@@ -97,6 +97,9 @@ The screenshots use fictitious demo instances, servers and tunnels.
   and counts; the local check form runs TCP/TLS/HTTP checks and uses a
   searchable server autocomplete. Check results and failed tunnel events are
   queued in the encrypted outbox and synchronized when the instance returns.
+- **Updates.** The shell checks the latest GitHub release on startup and every
+  six hours; **Settings → Updates** checks, downloads, verifies `checksums.txt`
+  with `update-public.pem` and the archive SHA-256, then installs the package.
 - **Downloads.** Server attachments use Chromium's native download into the
   configured folder (default: the user's Downloads) with a unique file name;
   progress, bytes and percentage are tracked per instance and shown in the
