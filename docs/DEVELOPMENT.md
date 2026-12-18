@@ -164,12 +164,19 @@ packaged. `dist/` is ignored.
 
 ## CI
 
-`.github/workflows/ci.yml` runs the `build-test` job on `ubuntu-latest`,
-`macos-latest` and `windows-latest`. Each job installs Node 24, runs
-`npm ci --prefix electron`, `npm --prefix electron run test:unit`, then
-`npm --prefix electron run package` and checks that the platform's packaged
-application exists. The package build is an unsigned smoke test: CI does not
-upload artifacts. There is no .NET setup or build.
+`.github/workflows/ci.yml` runs the `build-test` job on `ubuntu-latest` and
+`windows-latest`. Each job installs Node 24, runs `npm ci --prefix electron`,
+`npm --prefix electron run test:unit`, then `npm --prefix electron run
+package` and checks that the platform's packaged application exists (the
+package step runs on `main` and manual dispatches). The package build is an
+unsigned smoke test: CI does not upload artifacts. There is no .NET setup or
+build.
+
+`.github/workflows/ci-macos.yml` runs the same steps on `macos-latest` but only
+on manual `workflow_dispatch` and it is not a required check: GitHub hosted
+macOS arm64 runners can stay unassigned for 15 minutes and get cancelled, which
+turned normal PRs and pushes into failures. Run it manually before a release
+tag; `publish.yml` still packages `osx-arm64` and `osx-x64`.
 
 ## Publish
 
@@ -229,7 +236,8 @@ Keep the private signing key only in the repository secret; the public key is
 ### Manual release
 
 1. Merge the change through a pull request into `dev`, then `dev` into `main`,
-   and wait for the `build-test` checks.
+   and wait for the `build-test` checks. Run the `ci-macos` workflow manually
+   before tagging if the macOS package smoke test should be checked too.
 2. From `main`, create and push the tag by hand:
    `git tag -a v0.3.1 -m "InfraOrgIT Desktop 0.3.1" && git push origin v0.3.1`.
 3. The `publish` workflow builds all four targets, writes the archives and

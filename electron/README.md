@@ -275,8 +275,10 @@ ssh2 credential authentication, the safeStorage store, instance/settings
 persistence and duplicate local-port protection.
 
 `test/unit` runs with `node --test` and needs no display; the shell test starts
-Electron and is what `ci.yml` leaves out. CI runs the unit suite and an unsigned
-package build on Linux, macOS and Windows.
+Electron and is what CI leaves out. `ci.yml` runs the unit suite and an
+unsigned package build on Linux and Windows; `ci-macos.yml` runs the same on
+macOS manually (`workflow_dispatch`), because hosted arm64 runners can be
+unavailable.
 
 ## Package
 
